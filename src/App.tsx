@@ -49,6 +49,7 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [introHandoff, setIntroHandoff] = useState(false);
   const [introComplete, setIntroComplete] = useState(false);
 
   const refreshSummary = useCallback(async () => {
@@ -101,19 +102,24 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <AnimatePresence>
-        {!introComplete && (
-          <CinematicIntro onComplete={() => setIntroComplete(true)} />
-        )}
-      </AnimatePresence>
+      {!introComplete && (
+        <CinematicIntro
+          onHandoffStart={() => setIntroHandoff(true)}
+          onComplete={() => {
+            setIntroHandoff(true);
+            setIntroComplete(true);
+          }}
+        />
+      )}
 
       <motion.div
-        initial={{ opacity: 0, scale: 0.988 }}
+        initial={{ opacity: 0, scale: 0.986, filter: 'blur(4px)' }}
         animate={{
-          opacity: introComplete ? 1 : 0,
-          scale: introComplete ? 1 : 0.988,
+          opacity: introHandoff ? 1 : 0,
+          scale: introHandoff ? 1 : 0.986,
+          filter: introHandoff ? 'blur(0px)' : 'blur(4px)',
         }}
-        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.95, ease: [0.16, 1, 0.3, 1] }}
         className="min-h-screen bg-[#101211] text-[#F1F0E8] flex flex-col lg:flex-row relative overflow-x-clip"
       >
         <SidebarNav
@@ -191,7 +197,7 @@ export default function App() {
                       currencySymbol={settings.currency_symbol}
                       userName={settings.user_name}
                       onNavigate={handleNavigate}
-                      introComplete={introComplete}
+                      introComplete={introHandoff}
                     />
                   )}
                   {activePage === 'transactions' && (

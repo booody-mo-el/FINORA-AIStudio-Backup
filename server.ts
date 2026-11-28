@@ -6,7 +6,10 @@ import express from 'express';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT || 3000);
+const envPort = process.env.PORT ? Number(process.env.PORT) : undefined;
+const nginxPort = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : undefined;
+const defaultAppPort = Number(process.env.DEFAULT_APP_PORT || 3000);
+const PORT = envPort && envPort !== nginxPort ? envPort : defaultAppPort;
 const FLASK_PORT = Number(process.env.FLASK_PORT || 5001);
 const FLASK_ORIGIN = `http://127.0.0.1:${FLASK_PORT}`;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -18,6 +21,10 @@ function startFlaskBackend(): void {
   flaskProcess = spawn('python3', [scriptPath], {
     env: { ...process.env, FLASK_PORT: String(FLASK_PORT) },
     stdio: 'inherit',
+  });
+
+  flaskProcess.on('error', (err) => {
+    console.error('Failed to spawn Python backend process:', err);
   });
 
   flaskProcess.on('exit', (code, signal) => {
@@ -67,7 +74,8 @@ async function bootstrap(): Promise<void> {
         headers['content-type'] = String(req.headers['content-type']);
       }
 
-      const hasBody = !['GET', 'HEAD'].includes(req.method.toUpperCase());
+      const method = req.method.toUpperCase();
+      const hasBody = ['POST', 'PUT', 'PATCH'].includes(method);
       const upstreamRes = await fetch(targetUrl.toString(), {
         method: req.method,
         headers,

@@ -1,11 +1,18 @@
 import json
 import math
 import os
+import re
 import sqlite3
 from datetime import datetime
-from flask import Flask, jsonify, request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
-app = Flask(__name__)
+try:
+    from flask import Flask, jsonify, request
+
+    HAS_FLASK = True
+except ModuleNotFoundError:
+    HAS_FLASK = False
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "finora.db")
@@ -226,7 +233,10 @@ def calculate_financial_summary(conn):
         GROUP BY category
         """
     )
-    category_map = {row["category"]: {"total": round(float(row["total"]), 2), "count": int(row["count"])} for row in cursor.fetchall()}
+    category_map = {
+        row["category"]: {"total": round(float(row["total"]), 2), "count": int(row["count"])}
+        for row in cursor.fetchall()
+    }
 
     expenses_by_category = []
     for cat in EXPENSE_CATEGORIES:
@@ -269,25 +279,40 @@ def get_settings_dict(conn):
     }
 
 
-@app.route("/api/health", methods=["GET"])
-def health():
-    return jsonify({"status": "ok", "service": "finora-flask"})
+def format_split_row(row):
+    participants = json.loads(row["participants_json"])
+    total_amount = round(float(row["total_amount"]), 2)
+    count = int(row["participant_count"])
+    individual_share = round(total_amount / count, 2)
+    breakdown = [{"name": name, "owes": individual_share} for name in participants]
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "total_amount": total_amount,
+        "participants": participants,
+        "participant_count": count,
+        "individual_share": individual_share,
+        "breakdown": breakdown,
+        "created_at": row["created_at"],
+    }
 
 
-@app.route("/api/summary", methods=["GET"])
-def get_summary():
+def handle_health():
+    return {"status": "ok", "service": "finora-flask" if HAS_FLASK else "finora-python"}, 200
+
+
+def handle_get_summary():
     conn = get_db()
     summary = calculate_financial_summary(conn)
     settings = get_settings_dict(conn)
     conn.close()
-    return jsonify({"summary": summary, "settings": settings})
+    return {"summary": summary, "settings": settings}, 200
 
 
-@app.route("/api/transactions", methods=["GET"])
-def list_transactions():
-    tx_type = request.args.get("type", "all").strip().lower()
-    category = request.args.get("category", "all").strip()
-    search = request.args.get("search", "").strip()
+def handle_list_transactions(tx_type="all", category="all", search=""):
+    tx_type = (tx_type or "all").strip().lower()
+    category = (category or "all").strip()
+    search = (search or "").strip()
 
     query = """
         SELECT id, tx_type, amount, category, description, date, created_at
@@ -316,35 +341,33 @@ def list_transactions():
     cursor.execute(query, params)
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
-    return jsonify({"transactions": rows})
+    return {"transactions": rows}, 200
 
 
-@app.route("/api/transactions", methods=["POST"])
-def create_transaction():
-    data = request.get_json(silent=True) or {}
-
+def handle_create_transaction(data):
+    data = data or {}
     tx_type = str(data.get("tx_type", "")).strip().lower()
     if tx_type not in ("income", "expense"):
-        return jsonify({"error": "Transaction type must be 'income' or 'expense'."}), 400
+        return {"error": "Transaction type must be 'income' or 'expense'."}, 400
 
     amount = parse_positive_amount(data.get("amount"))
     if amount is None:
-        return jsonify({"error": "Amount must be a positive number greater than 0."}), 400
+        return {"error": "Amount must be a positive number greater than 0."}, 400
 
     category = str(data.get("category", "")).strip()
     allowed_cats = EXPENSE_CATEGORIES if tx_type == "expense" else INCOME_CATEGORIES
     if category not in allowed_cats:
-        return jsonify({"error": f"Invalid category. Choose one of: {', '.join(allowed_cats)}."}), 400
+        return {"error": f"Invalid category. Choose one of: {', '.join(allowed_cats)}."}, 400
 
     description = str(data.get("description", "")).strip()
     if not description:
-        return jsonify({"error": "Description is required."}), 400
+        return {"error": "Description is required."}, 400
     if len(description) > 140:
-        return jsonify({"error": "Description must be 140 characters or fewer."}), 400
+        return {"error": "Description must be 140 characters or fewer."}, 400
 
     tx_date = validate_date_str(data.get("date"))
     if tx_date is None:
-        return jsonify({"error": "Please select a valid date (YYYY-MM-DD)."}), 400
+        return {"error": "Please select a valid date (YYYY-MM-DD)."}, 400
 
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
@@ -367,49 +390,44 @@ def create_transaction():
     summary = calculate_financial_summary(conn)
     conn.close()
 
-    return jsonify({"transaction": created, "summary": summary}), 201
+    return {"transaction": created, "summary": summary}, 201
 
 
-@app.route("/api/transactions/<int:tx_id>", methods=["DELETE"])
-def delete_transaction(tx_id):
+def handle_delete_transaction(tx_id):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM transactions WHERE id = ?", (tx_id,))
     existing = cursor.fetchone()
     if existing is None:
         conn.close()
-        return jsonify({"error": "Transaction not found."}), 404
+        return {"error": "Transaction not found."}, 404
 
     cursor.execute("DELETE FROM transactions WHERE id = ?", (tx_id,))
     conn.commit()
     summary = calculate_financial_summary(conn)
     conn.close()
-    return jsonify({"deleted_id": tx_id, "summary": summary})
+    return {"deleted_id": tx_id, "summary": summary}, 200
 
 
-@app.route("/api/budget", methods=["GET"])
-def get_budget():
+def handle_get_budget():
     conn = get_db()
     summary = calculate_financial_summary(conn)
     conn.close()
-    return jsonify(
-        {
-            "monthly_budget": summary["monthly_budget"],
-            "total_expenses": summary["total_expenses"],
-            "remaining_budget": summary["remaining_budget"],
-            "is_over_budget": summary["is_over_budget"],
-            "budget_usage_percent": summary["budget_usage_percent"],
-            "updated_at": summary["budget_updated_at"],
-        }
-    )
+    return {
+        "monthly_budget": summary["monthly_budget"],
+        "total_expenses": summary["total_expenses"],
+        "remaining_budget": summary["remaining_budget"],
+        "is_over_budget": summary["is_over_budget"],
+        "budget_usage_percent": summary["budget_usage_percent"],
+        "updated_at": summary["budget_updated_at"],
+    }, 200
 
 
-@app.route("/api/budget", methods=["PUT"])
-def update_budget():
-    data = request.get_json(silent=True) or {}
+def handle_update_budget(data):
+    data = data or {}
     monthly_budget = parse_positive_amount(data.get("monthly_budget"))
     if monthly_budget is None:
-        return jsonify({"error": "Monthly budget must be a valid amount greater than 0."}), 400
+        return {"error": "Monthly budget must be a valid amount greater than 0."}, 400
 
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
     conn = get_db()
@@ -426,38 +444,17 @@ def update_budget():
     summary = calculate_financial_summary(conn)
     conn.close()
 
-    return jsonify(
-        {
-            "monthly_budget": summary["monthly_budget"],
-            "total_expenses": summary["total_expenses"],
-            "remaining_budget": summary["remaining_budget"],
-            "is_over_budget": summary["is_over_budget"],
-            "budget_usage_percent": summary["budget_usage_percent"],
-            "updated_at": summary["budget_updated_at"],
-        }
-    )
-
-
-def format_split_row(row):
-    participants = json.loads(row["participants_json"])
-    total_amount = round(float(row["total_amount"]), 2)
-    count = int(row["participant_count"])
-    individual_share = round(total_amount / count, 2)
-    breakdown = [{"name": name, "owes": individual_share} for name in participants]
     return {
-        "id": row["id"],
-        "title": row["title"],
-        "total_amount": total_amount,
-        "participants": participants,
-        "participant_count": count,
-        "individual_share": individual_share,
-        "breakdown": breakdown,
-        "created_at": row["created_at"],
-    }
+        "monthly_budget": summary["monthly_budget"],
+        "total_expenses": summary["total_expenses"],
+        "remaining_budget": summary["remaining_budget"],
+        "is_over_budget": summary["is_over_budget"],
+        "budget_usage_percent": summary["budget_usage_percent"],
+        "updated_at": summary["budget_updated_at"],
+    }, 200
 
 
-@app.route("/api/splits", methods=["GET"])
-def list_splits():
+def handle_list_splits():
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute(
@@ -469,39 +466,37 @@ def list_splits():
     )
     splits = [format_split_row(row) for row in cursor.fetchall()]
     conn.close()
-    return jsonify({"splits": splits})
+    return {"splits": splits}, 200
 
 
-@app.route("/api/splits", methods=["POST"])
-def create_split():
-    data = request.get_json(silent=True) or {}
-
+def handle_create_split(data):
+    data = data or {}
     title = str(data.get("title", "")).strip()
     if not title:
-        return jsonify({"error": "Shared expense title is required."}), 400
+        return {"error": "Shared expense title is required."}, 400
     if len(title) > 120:
-        return jsonify({"error": "Title must be 120 characters or fewer."}), 400
+        return {"error": "Title must be 120 characters or fewer."}, 400
 
     total_amount = parse_positive_amount(data.get("total_amount"))
     if total_amount is None:
-        return jsonify({"error": "Total amount must be a positive number greater than 0."}), 400
+        return {"error": "Total amount must be a positive number greater than 0."}, 400
 
     raw_participants = data.get("participants")
     if not isinstance(raw_participants, list):
-        return jsonify({"error": "Participants must be provided as a list of names."}), 400
+        return {"error": "Participants must be provided as a list of names."}, 400
 
     clean_participants = []
     for item in raw_participants:
         name = str(item).strip()
         if name:
             if len(name) > 60:
-                return jsonify({"error": "Each participant name must be 60 characters or fewer."}), 400
+                return {"error": "Each participant name must be 60 characters or fewer."}, 400
             clean_participants.append(name)
 
     if len(clean_participants) < 2:
-        return jsonify({"error": "Enter at least 2 participants to split an expense."}), 400
+        return {"error": "Enter at least 2 participants to split an expense."}, 400
     if len(clean_participants) > 25:
-        return jsonify({"error": "Maximum 25 participants allowed per split expense."}), 400
+        return {"error": "Maximum 25 participants allowed per split expense."}, 400
 
     participant_count = len(clean_participants)
     individual_share = round(total_amount / participant_count, 2)
@@ -529,26 +524,24 @@ def create_split():
     )
     created = format_split_row(cursor.fetchone())
     conn.close()
-    return jsonify({"split": created}), 201
+    return {"split": created}, 201
 
 
-@app.route("/api/splits/<int:split_id>", methods=["DELETE"])
-def delete_split(split_id):
+def handle_delete_split(split_id):
     conn = get_db()
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM split_expenses WHERE id = ?", (split_id,))
     if cursor.fetchone() is None:
         conn.close()
-        return jsonify({"error": "Shared expense not found."}), 404
+        return {"error": "Shared expense not found."}, 404
 
     cursor.execute("DELETE FROM split_expenses WHERE id = ?", (split_id,))
     conn.commit()
     conn.close()
-    return jsonify({"deleted_id": split_id})
+    return {"deleted_id": split_id}, 200
 
 
-@app.route("/api/reports", methods=["GET"])
-def get_reports():
+def handle_get_reports():
     conn = get_db()
     summary = calculate_financial_summary(conn)
     cursor = conn.cursor()
@@ -584,37 +577,33 @@ def get_reports():
         )
 
     conn.close()
-    return jsonify(
-        {
-            "total_income": summary["total_income"],
-            "total_expenses": summary["total_expenses"],
-            "remaining_balance": summary["remaining_balance"],
-            "expenses_by_category": summary["expenses_by_category"],
-            "monthly_statistics": monthly_stats,
-        }
-    )
+    return {
+        "total_income": summary["total_income"],
+        "total_expenses": summary["total_expenses"],
+        "remaining_balance": summary["remaining_balance"],
+        "expenses_by_category": summary["expenses_by_category"],
+        "monthly_statistics": monthly_stats,
+    }, 200
 
 
-@app.route("/api/settings", methods=["GET"])
-def get_settings():
+def handle_get_settings():
     conn = get_db()
     settings = get_settings_dict(conn)
     conn.close()
-    return jsonify({"settings": settings})
+    return {"settings": settings}, 200
 
 
-@app.route("/api/settings", methods=["PUT"])
-def update_settings():
-    data = request.get_json(silent=True) or {}
+def handle_update_settings(data):
+    data = data or {}
     currency = str(data.get("currency", "USD")).strip().upper()
     user_name = str(data.get("user_name", "")).strip()
 
     if currency not in ALLOWED_CURRENCIES:
-        return jsonify({"error": "Unsupported currency selection."}), 400
+        return {"error": "Unsupported currency selection."}, 400
     if not user_name:
-        return jsonify({"error": "Display name cannot be empty."}), 400
+        return {"error": "Display name cannot be empty."}, 400
     if len(user_name) > 60:
-        return jsonify({"error": "Display name must be 60 characters or fewer."}), 400
+        return {"error": "Display name must be 60 characters or fewer."}, 400
 
     conn = get_db()
     cursor = conn.cursor()
@@ -623,15 +612,14 @@ def update_settings():
     conn.commit()
     settings = get_settings_dict(conn)
     conn.close()
-    return jsonify({"settings": settings})
+    return {"settings": settings}, 200
 
 
-@app.route("/api/reset", methods=["POST"])
-def reset_data():
-    data = request.get_json(silent=True) or {}
+def handle_reset_data(data):
+    data = data or {}
     mode = str(data.get("mode", "clear")).strip().lower()
     if mode not in ("clear", "demo"):
-        return jsonify({"error": "Invalid reset mode."}), 400
+        return {"error": "Invalid reset mode."}, 400
 
     conn = get_db()
     cursor = conn.cursor()
@@ -654,11 +642,184 @@ def reset_data():
     conn.commit()
     summary = calculate_financial_summary(conn)
     conn.close()
-    return jsonify({"mode": mode, "summary": summary})
+    return {"mode": mode, "summary": summary}, 200
 
 
 init_db()
 
+if HAS_FLASK:
+    app = Flask(__name__)
+
+    @app.route("/api/health", methods=["GET"])
+    def health():
+        payload, status = handle_health()
+        return jsonify(payload), status
+
+    @app.route("/api/summary", methods=["GET"])
+    def get_summary():
+        payload, status = handle_get_summary()
+        return jsonify(payload), status
+
+    @app.route("/api/transactions", methods=["GET"])
+    def list_transactions():
+        payload, status = handle_list_transactions(
+            request.args.get("type", "all"),
+            request.args.get("category", "all"),
+            request.args.get("search", ""),
+        )
+        return jsonify(payload), status
+
+    @app.route("/api/transactions", methods=["POST"])
+    def create_transaction():
+        payload, status = handle_create_transaction(request.get_json(silent=True) or {})
+        return jsonify(payload), status
+
+    @app.route("/api/transactions/<int:tx_id>", methods=["DELETE"])
+    def delete_transaction(tx_id):
+        payload, status = handle_delete_transaction(tx_id)
+        return jsonify(payload), status
+
+    @app.route("/api/budget", methods=["GET"])
+    def get_budget():
+        payload, status = handle_get_budget()
+        return jsonify(payload), status
+
+    @app.route("/api/budget", methods=["PUT"])
+    def update_budget():
+        payload, status = handle_update_budget(request.get_json(silent=True) or {})
+        return jsonify(payload), status
+
+    @app.route("/api/splits", methods=["GET"])
+    def list_splits():
+        payload, status = handle_list_splits()
+        return jsonify(payload), status
+
+    @app.route("/api/splits", methods=["POST"])
+    def create_split():
+        payload, status = handle_create_split(request.get_json(silent=True) or {})
+        return jsonify(payload), status
+
+    @app.route("/api/splits/<int:split_id>", methods=["DELETE"])
+    def delete_split(split_id):
+        payload, status = handle_delete_split(split_id)
+        return jsonify(payload), status
+
+    @app.route("/api/reports", methods=["GET"])
+    def get_reports():
+        payload, status = handle_get_reports()
+        return jsonify(payload), status
+
+    @app.route("/api/settings", methods=["GET"])
+    def get_settings():
+        payload, status = handle_get_settings()
+        return jsonify(payload), status
+
+    @app.route("/api/settings", methods=["PUT"])
+    def update_settings():
+        payload, status = handle_update_settings(request.get_json(silent=True) or {})
+        return jsonify(payload), status
+
+    @app.route("/api/reset", methods=["POST"])
+    def reset_data():
+        payload, status = handle_reset_data(request.get_json(silent=True) or {})
+        return jsonify(payload), status
+
+
+class FinoraStdlibHandler(BaseHTTPRequestHandler):
+    def _send_json(self, payload, status=200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+
+        if path == "/api/health":
+            payload, status = handle_health()
+        elif path == "/api/summary":
+            payload, status = handle_get_summary()
+        elif path == "/api/transactions":
+            payload, status = handle_list_transactions(
+                qs.get("type", ["all"])[0],
+                qs.get("category", ["all"])[0],
+                qs.get("search", [""])[0],
+            )
+        elif path == "/api/budget":
+            payload, status = handle_get_budget()
+        elif path == "/api/splits":
+            payload, status = handle_list_splits()
+        elif path == "/api/reports":
+            payload, status = handle_get_reports()
+        elif path == "/api/settings":
+            payload, status = handle_get_settings()
+        else:
+            payload, status = {"error": "Not found."}, 404
+
+        self._send_json(payload, status)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        data = self._read_json_body()
+
+        if path == "/api/transactions":
+            payload, status = handle_create_transaction(data)
+        elif path == "/api/splits":
+            payload, status = handle_create_split(data)
+        elif path == "/api/reset":
+            payload, status = handle_reset_data(data)
+        else:
+            payload, status = {"error": "Not found."}, 404
+
+        self._send_json(payload, status)
+
+    def do_PUT(self):
+        path = urlparse(self.path).path
+        data = self._read_json_body()
+
+        if path == "/api/budget":
+            payload, status = handle_update_budget(data)
+        elif path == "/api/settings":
+            payload, status = handle_update_settings(data)
+        else:
+            payload, status = {"error": "Not found."}, 404
+
+        self._send_json(payload, status)
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        tx_match = re.fullmatch(r"/api/transactions/(\d+)", path)
+        split_match = re.fullmatch(r"/api/splits/(\d+)", path)
+
+        if tx_match:
+            payload, status = handle_delete_transaction(int(tx_match.group(1)))
+        elif split_match:
+            payload, status = handle_delete_split(int(split_match.group(1)))
+        else:
+            payload, status = {"error": "Not found."}, 404
+
+        self._send_json(payload, status)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("FLASK_PORT", "5001"))
-    app.run(host="127.0.0.1", port=port, debug=False)
+    if HAS_FLASK:
+        app.run(host="127.0.0.1", port=port, debug=False)
+    else:
+        server = ThreadingHTTPServer(("127.0.0.1", port), FinoraStdlibHandler)
+        print(f"FINORA Python stdlib backend listening on http://127.0.0.1:{port}", flush=True)
+        server.serve_forever()

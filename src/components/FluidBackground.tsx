@@ -512,8 +512,18 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     let rafId = 0;
     let lastTime = performance.now();
     let ambientTimer = 0;
+    let isInViewport = true;
+    let isTabVisible = document.visibilityState === 'visible';
+    let disposed = false;
+
+    const shouldAnimate = () => !disposed && isInViewport && isTabVisible;
 
     const step = (now: number) => {
+      if (!shouldAnimate()) {
+        rafId = 0;
+        return;
+      }
+
       const dt = Math.min((now - lastTime) / 1000, 0.0166);
       lastTime = now;
       resizeCanvas();
@@ -624,10 +634,41 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       rafId = requestAnimationFrame(step);
     };
 
+    const resumeIfNeeded = () => {
+      if (shouldAnimate() && rafId === 0) {
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isTabVisible = document.visibilityState === 'visible';
+      if (isTabVisible) resumeIfNeeded();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const entry = entries[0];
+              if (entry) {
+                isInViewport = entry.isIntersecting;
+                if (isInViewport) resumeIfNeeded();
+              }
+            },
+            { threshold: 0.02 }
+          )
+        : null;
+    observer?.observe(canvas);
+
     rafId = requestAnimationFrame(step);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', resizeCanvas);
       [velocity.read, velocity.write, dye.read, dye.write, divergence, curl, pressure.read, pressure.write].forEach(

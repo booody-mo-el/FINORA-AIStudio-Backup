@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import gsap from 'gsap';
 import * as THREE from 'three';
 import { FinoraBrandMark } from './FinoraIcons';
 
 interface CinematicIntroProps {
+  onHandoffStart?: () => void;
   onComplete: () => void;
 }
 
@@ -11,7 +12,9 @@ function detectSoftwareOrReduced(): boolean {
   try {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
+    const gl =
+      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl') as WebGLRenderingContext | null);
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -23,260 +26,430 @@ function detectSoftwareOrReduced(): boolean {
   }
 }
 
-export function CinematicIntro({ onComplete }: CinematicIntroProps) {
+export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const completedRef = useRef(false);
-  const [exiting, setExiting] = useState(false);
-  const [useCssFallback, setUseCssFallback] = useState(false);
+  const ambientGlowRef = useRef<HTMLDivElement | null>(null);
+  const logoFocusRef = useRef<HTMLDivElement | null>(null);
+  const crestRef = useRef<HTMLDivElement | null>(null);
+  const wordmarkRef = useRef<HTMLHeadingElement | null>(null);
+  const hairlineRef = useRef<HTMLDivElement | null>(null);
+  const subtitleRef = useRef<HTMLParagraphElement | null>(null);
+  const fallbackRingOuterRef = useRef<HTMLDivElement | null>(null);
+  const fallbackRingInnerRef = useRef<HTMLDivElement | null>(null);
 
-  const finishIntro = () => {
-    if (completedRef.current) return;
-    completedRef.current = true;
-    setExiting(true);
-    window.setTimeout(() => {
-      onComplete();
-    }, 520);
-  };
+  const onHandoffRef = useRef(onHandoffStart);
+  const onCompleteRef = useRef(onComplete);
+  onHandoffRef.current = onHandoffStart;
+  onCompleteRef.current = onComplete;
+
+  const [useFallback, setUseFallback] = useState(false);
 
   useEffect(() => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      const quick = window.setTimeout(finishIntro, 350);
-      return () => clearTimeout(quick);
-    }
+    const rootEl = rootRef.current;
+    if (!rootEl) return;
 
-    // Hard safety timeout so intro never blocks the app
-    const safetyTimer = window.setTimeout(finishIntro, 3000);
-    const introEndTimer = window.setTimeout(finishIntro, 2150);
+    if (prefersReduced) {
+      setUseFallback(true);
+      const reducedTl = gsap.timeline({
+        onComplete: () => onCompleteRef.current(),
+      });
+      reducedTl
+        .set([logoFocusRef.current, crestRef.current, wordmarkRef.current, subtitleRef.current], {
+          opacity: 1,
+          scale: 1,
+          y: 0,
+          filter: 'blur(0px)',
+        })
+        .set(hairlineRef.current, { opacity: 1, scaleX: 1 })
+        .to({}, { duration: 0.25 })
+        .call(() => onHandoffRef.current?.())
+        .to(rootEl, { opacity: 0, duration: 0.4, ease: 'power2.out' });
+
+      return () => {
+        reducedTl.kill();
+      };
+    }
 
     const container = mountRef.current;
-    if (!container || detectSoftwareOrReduced()) {
-      setUseCssFallback(true);
-      return () => {
-        clearTimeout(safetyTimer);
-        clearTimeout(introEndTimer);
-      };
+    const useSoftwareFallback = !container || detectSoftwareOrReduced();
+    if (useSoftwareFallback) {
+      setUseFallback(true);
     }
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: false,
-        powerPreference: 'high-performance',
-      });
-    } catch {
-      setUseCssFallback(true);
-      return () => {
-        clearTimeout(safetyTimer);
-        clearTimeout(introEndTimer);
-      };
-    }
-
-    const width = Math.max(container.clientWidth, window.innerWidth);
-    const height = Math.max(container.clientHeight, window.innerHeight);
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    container.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-    camera.position.z = 1;
-
-    const uniforms = {
-      uTime: { value: 0 },
-      uProgress: { value: 0 },
-      uResolution: { value: new THREE.Vector2(width, height) },
+    // Shader state driven directly by the master GSAP timeline (no arbitrary timers)
+    const shaderState = {
+      ambient: 0,
+      lens: 0,
+      expand: 0,
+      dissolve: 0,
     };
 
-    const material = new THREE.ShaderMaterial({
-      uniforms,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = vec4(position.xy, 0.0, 1.0);
-        }
-      `,
-      fragmentShader: `
-        precision highp float;
-        varying vec2 vUv;
-        uniform float uTime;
-        uniform float uProgress;
-        uniform vec2 uResolution;
+    let renderer: THREE.WebGLRenderer | null = null;
+    let scene: THREE.Scene | null = null;
+    let camera: THREE.OrthographicCamera | null = null;
+    let quadGeo: THREE.PlaneGeometry | null = null;
+    let material: THREE.ShaderMaterial | null = null;
+    let uniforms: {
+      uTime: { value: number };
+      uAmbient: { value: number };
+      uLens: { value: number };
+      uExpand: { value: number };
+      uDissolve: { value: number };
+      uResolution: { value: THREE.Vector2 };
+    } | null = null;
+    let rafId = 0;
+    let disposed = false;
 
-        float hash(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-        }
-
-        void main() {
-          vec2 aspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
-          vec2 p = (vUv - 0.5) * aspect;
-          float r = length(p);
-          float angle = atan(p.y, p.x);
-
-          // Gravitational lensing radius expands smoothly toward handoff
-          float lensRadius = mix(0.16, 0.24, smoothstep(0.0, 0.7, uProgress)) + smoothstep(0.72, 1.0, uProgress) * 0.48;
-          float warpStrength = 0.048 * (1.0 - smoothstep(0.75, 1.0, uProgress));
-          vec2 lensedP = p - normalize(p + 1e-4) * (warpStrength / (r + 0.09));
-          float lensedR = length(lensedP);
-
-          // Einstein ring highlight + subtle chromatic silver/lime dispersion
-          float ringDist = abs(r - lensRadius);
-          float einsteinRing = exp(-ringDist * 38.0) * (0.85 + 0.2 * sin(angle * 3.0 - uTime * 2.2));
-          float secondaryArc = exp(-abs(r - (lensRadius + 0.045)) * 52.0) * smoothstep(-0.2, 0.9, cos(angle * 2.0 + uTime * 1.4));
-
-          // Subtle warped architectural grid behind the lens
-          vec2 gridUv = lensedP * 9.0;
-          vec2 grid = abs(fract(gridUv - 0.5) - 0.5) / fwidth(gridUv);
-          float gridLine = 1.0 - min(min(grid.x, grid.y), 1.0);
-          float gridMask = smoothstep(0.55, 0.12, r) * 0.08 * (1.0 - smoothstep(0.78, 1.0, uProgress));
-
-          // Deep charcoal #101211 base + dark event horizon core
-          vec3 bg = vec3(0.042, 0.047, 0.044);
-          vec3 targetBg = vec3(0.0627, 0.0706, 0.0667); // #101211
-          vec3 baseColor = mix(bg, targetBg, smoothstep(0.65, 1.0, uProgress));
-
-          // Metallic silver (#F1F0E8) & luminous lime (#B7E36B)
-          vec3 silver = vec3(0.945, 0.941, 0.910);
-          vec3 lime = vec3(0.718, 0.890, 0.420);
-
-          float caustic = exp(-abs(lensedR - 0.17) * 26.0) * 0.35;
-          vec3 color = baseColor;
-          color += silver * (einsteinRing * 0.48 + gridLine * gridMask);
-          color += lime * (secondaryArc * 0.65 + einsteinRing * 0.28 + caustic * 0.45);
-
-          // Soft specular vignette
-          float vignette = smoothstep(0.95, 0.2, r);
-          color = mix(targetBg, color, 0.35 + 0.65 * vignette);
-
-          gl_FragColor = vec4(color, 1.0);
-        }
-      `,
-    });
-
-    const quadGeo = new THREE.PlaneGeometry(2, 2);
-    const quad = new THREE.Mesh(quadGeo, material);
-    scene.add(quad);
-
-    const onResize = () => {
+    const handleResize = () => {
+      if (!renderer || !container || !uniforms) return;
       const w = Math.max(container.clientWidth, window.innerWidth);
       const h = Math.max(container.clientHeight, window.innerHeight);
       renderer.setSize(w, h);
       uniforms.uResolution.value.set(w, h);
     };
-    window.addEventListener('resize', onResize);
 
-    let rafId = 0;
-    const startMs = performance.now();
-
-    const animate = (now: number) => {
-      const elapsedSec = (now - startMs) / 1000;
-      uniforms.uTime.value = elapsedSec;
-      uniforms.uProgress.value = Math.min(elapsedSec / 2.35, 1);
-      renderer.render(scene, camera);
-      if (elapsedSec < 2.65) {
-        rafId = requestAnimationFrame(animate);
-      }
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setUseFallback(true);
     };
-    rafId = requestAnimationFrame(animate);
+
+    if (!useSoftwareFallback && container) {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: false,
+          powerPreference: 'high-performance',
+        });
+        const width = Math.max(container.clientWidth, window.innerWidth);
+        const height = Math.max(container.clientHeight, window.innerHeight);
+
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(width, height);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.domElement.style.display = 'block';
+        renderer.domElement.style.width = '100%';
+        renderer.domElement.style.height = '100%';
+        renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+        container.appendChild(renderer.domElement);
+
+        scene = new THREE.Scene();
+        camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+        camera.position.z = 1;
+
+        uniforms = {
+          uTime: { value: 0 },
+          uAmbient: { value: 0 },
+          uLens: { value: 0 },
+          uExpand: { value: 0 },
+          uDissolve: { value: 0 },
+          uResolution: { value: new THREE.Vector2(width, height) },
+        };
+
+        material = new THREE.ShaderMaterial({
+          uniforms,
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = vec4(position.xy, 0.0, 1.0);
+            }
+          `,
+          fragmentShader: `
+            precision highp float;
+            varying vec2 vUv;
+            uniform float uTime;
+            uniform float uAmbient;
+            uniform float uLens;
+            uniform float uExpand;
+            uniform float uDissolve;
+            uniform vec2 uResolution;
+
+            void main() {
+              vec2 aspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
+              vec2 p = (vUv - 0.5) * aspect;
+              float r = length(p);
+              float angle = atan(p.y, p.x);
+
+              // Deep obsidian black #050605 transitioning seamlessly into #101211
+              vec3 deepBlack = vec3(0.0196, 0.0235, 0.0196);
+              vec3 targetBg = vec3(0.0627, 0.0706, 0.0667);
+              vec3 baseColor = mix(deepBlack, targetBg, uDissolve);
+
+              // Subtle ambient horizon glow before lens crystallizes
+              float ambientRadial = exp(-r * r * 5.2) * uAmbient * (1.0 - uDissolve * 0.65);
+
+              // Calm gravitational lens light-bending geometry
+              float baseRadius = mix(0.115, 0.195, uLens) + uExpand * 0.62;
+              float warpStrength = 0.032 * uLens * (1.0 - uExpand * 0.85);
+              vec2 lensedP = p - normalize(p + 1e-4) * (warpStrength / (r + 0.11));
+              float lensedR = length(lensedP);
+
+              // Primary silver Einstein ring + slow harmonic azimuthal shimmer
+              float ringDist = abs(r - baseRadius);
+              float angularMod = 0.78 + 0.22 * sin(angle * 2.0 - uTime * 0.85);
+              float primaryRing = exp(-ringDist * 44.0) * angularMod * uLens;
+
+              // Secondary metallic caustic arc with controlled lime refraction
+              float arcDist = abs(r - (baseRadius + 0.036));
+              float arcMask = smoothstep(-0.35, 0.85, cos(angle * 2.0 + uTime * 0.55));
+              float limeArc = exp(-arcDist * 56.0) * arcMask * uLens;
+
+              // Soft gravitational halo inside lensed field
+              float innerCaustic = exp(-abs(lensedR - 0.145) * 26.0) * 0.28 * uLens;
+              float coreHorizon = smoothstep(0.055, 0.16, r);
+
+              vec3 silver = vec3(0.945, 0.941, 0.910);
+              vec3 titanium = vec3(0.573, 0.596, 0.565);
+              vec3 lime = vec3(0.718, 0.890, 0.420);
+
+              float fadeOut = 1.0 - smoothstep(0.35, 1.0, uDissolve);
+
+              vec3 light = vec3(0.0);
+              light += mix(titanium, lime, 0.35) * (ambientRadial * 0.14);
+              light += silver * (primaryRing * 0.44 * coreHorizon);
+              light += lime * ((limeArc * 0.42 + innerCaustic * 0.26) * coreHorizon);
+
+              // Expansive gentle wave during scene handoff
+              float handoffWave = exp(-abs(r - (0.18 + uExpand * 0.85)) * 18.0) * uExpand * (1.0 - uDissolve);
+              light += mix(silver, lime, 0.45) * (handoffWave * 0.28);
+
+              vec3 color = baseColor + light * fadeOut;
+              gl_FragColor = vec4(color, 1.0);
+            }
+          `,
+        });
+
+        quadGeo = new THREE.PlaneGeometry(2, 2);
+        const quad = new THREE.Mesh(quadGeo, material);
+        scene.add(quad);
+
+        window.addEventListener('resize', handleResize);
+
+        const startMs = performance.now();
+        const renderLoop = (now: number) => {
+          if (disposed || !renderer || !scene || !camera || !uniforms) return;
+          uniforms.uTime.value = (now - startMs) / 1000;
+          uniforms.uAmbient.value = shaderState.ambient;
+          uniforms.uLens.value = shaderState.lens;
+          uniforms.uExpand.value = shaderState.expand;
+          uniforms.uDissolve.value = shaderState.dissolve;
+          renderer.render(scene, camera);
+          rafId = requestAnimationFrame(renderLoop);
+        };
+        rafId = requestAnimationFrame(renderLoop);
+      } catch {
+        setUseFallback(true);
+      }
+    }
+
+    // Master GSAP Timeline: calm, unhurried opening -> focal logo -> seamless scene handoff
+    const tl = gsap.timeline({
+      defaults: { ease: 'power3.out' },
+      onComplete: () => {
+        onCompleteRef.current();
+      },
+    });
+
+    // Initial deep black state
+    gsap.set(ambientGlowRef.current, { opacity: 0, scale: 0.72 });
+    gsap.set(logoFocusRef.current, { opacity: 1, scale: 1, filter: 'blur(0px)' });
+    gsap.set(crestRef.current, { opacity: 0, scale: 0.88, y: 8, filter: 'blur(8px)' });
+    gsap.set(wordmarkRef.current, {
+      opacity: 0,
+      y: 8,
+      letterSpacing: '0.28em',
+      filter: 'blur(6px)',
+    });
+    gsap.set(hairlineRef.current, { opacity: 0, scaleX: 0 });
+    gsap.set(subtitleRef.current, { opacity: 0, y: 6, filter: 'blur(4px)' });
+
+    if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
+      gsap.set(fallbackRingOuterRef.current, { opacity: 0, scale: 0.7 });
+      gsap.set(fallbackRingInnerRef.current, { opacity: 0, scale: 0.6 });
+    }
+
+    // Stage 1: Deep black -> subtle ambient glow (0.0s -> 0.75s)
+    tl.to(shaderState, { ambient: 1, duration: 0.9, ease: 'sine.inOut' }, 0.05)
+      .to(
+        ambientGlowRef.current,
+        { opacity: 0.85, scale: 1, duration: 1.05, ease: 'sine.out' },
+        0.1
+      )
+      // Stage 2: Gravitational lens develops gracefully (0.35s -> 1.85s)
+      .to(shaderState, { lens: 1, duration: 1.55, ease: 'power2.inOut' }, 0.35)
+      // Stage 3: Official FINORA logo crest & typography emerge calmly (0.55s -> 1.85s)
+      .to(
+        crestRef.current,
+        { opacity: 1, scale: 1, y: 0, filter: 'blur(0px)', duration: 1.05, ease: 'power3.out' },
+        0.55
+      )
+      .to(
+        wordmarkRef.current,
+        {
+          opacity: 1,
+          y: 0,
+          letterSpacing: '0.16em',
+          filter: 'blur(0px)',
+          duration: 1.15,
+          ease: 'power3.out',
+        },
+        0.78
+      )
+      .to(
+        hairlineRef.current,
+        { opacity: 1, scaleX: 1, duration: 0.95, ease: 'power2.out' },
+        1.05
+      )
+      .to(
+        subtitleRef.current,
+        { opacity: 1, y: 0, filter: 'blur(0px)', duration: 0.85, ease: 'power2.out' },
+        1.22
+      );
+
+    if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
+      tl.to(
+        fallbackRingOuterRef.current,
+        { opacity: 0.65, scale: 1, duration: 1.4, ease: 'power2.out' },
+        0.35
+      ).to(
+        fallbackRingInnerRef.current,
+        { opacity: 0.45, scale: 1, duration: 1.25, ease: 'power2.out' },
+        0.5
+      );
+    }
+
+    // Stage 4: Calm focal pause & synchronized continuous handoff into the FINORA dashboard
+    tl.call(() => onHandoffRef.current?.(), undefined, 2.38)
+      .to(
+        shaderState,
+        { expand: 1, dissolve: 1, duration: 1.05, ease: 'power2.inOut' },
+        2.38
+      )
+      .to(
+        ambientGlowRef.current,
+        { opacity: 0, scale: 1.45, duration: 1.0, ease: 'power2.inOut' },
+        2.38
+      )
+      .to(
+        logoFocusRef.current,
+        {
+          opacity: 0,
+          scale: 1.075,
+          filter: 'blur(10px)',
+          duration: 0.95,
+          ease: 'power2.inOut',
+        },
+        2.38
+      )
+      .to(
+        rootEl,
+        {
+          opacity: 0,
+          duration: 0.9,
+          ease: 'power2.inOut',
+        },
+        2.5
+      );
+
+    if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
+      tl.to(
+        [fallbackRingOuterRef.current, fallbackRingInnerRef.current],
+        { opacity: 0, scale: 1.45, duration: 0.95, ease: 'power2.inOut' },
+        2.38
+      );
+    }
 
     return () => {
-      clearTimeout(safetyTimer);
-      clearTimeout(introEndTimer);
+      disposed = true;
+      tl.kill();
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', onResize);
-      quadGeo.dispose();
-      material.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
+      window.removeEventListener('resize', handleResize);
+      if (renderer) {
+        renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+        quadGeo?.dispose();
+        material?.dispose();
+        renderer.dispose();
+        if (renderer.domElement.parentNode === container) {
+          container?.removeChild(renderer.domElement);
+        }
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <motion.div
-      initial={{ opacity: 1 }}
-      animate={{ opacity: exiting ? 0 : 1, scale: exiting ? 1.03 : 1 }}
-      transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D0C] overflow-hidden"
+    <div
+      ref={rootRef}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#050605] overflow-hidden"
       aria-label="FINORA Opening Sequence"
     >
       {/* WebGL Gravitational Lens Shader Layer */}
       <div ref={mountRef} className="absolute inset-0 pointer-events-none" />
 
-      {/* Graceful CSS Gravitational Ring Fallback for Software WebGL */}
-      {useCssFallback && (
-        <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-          <motion.div
-            initial={{ scale: 0.65, opacity: 0 }}
-            animate={{ scale: exiting ? 1.45 : 1.05, opacity: exiting ? 0 : 0.7 }}
-            transition={{ duration: 1.8, ease: [0.16, 1, 0.3, 1] }}
-            className="w-72 h-72 sm:w-96 sm:h-96 rounded-full border border-[#B7E36B]/35 shadow-[0_0_90px_rgba(183,227,107,0.16)]"
+      {/* Subtle Ambient Lime & Warm-Silver Glow */}
+      <div
+        ref={ambientGlowRef}
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none flex items-center justify-center"
+      >
+        <div
+          className="w-[460px] h-[460px] sm:w-[620px] sm:h-[620px] rounded-full"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(183,227,107,0.12) 0%, rgba(241,240,232,0.045) 36%, rgba(5,6,5,0) 72%)',
+          }}
+        />
+      </div>
+
+      {/* Synchronized Fallback Rings for Software WebGL or Reduced Motion */}
+      {useFallback && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none flex items-center justify-center"
+        >
+          <div
+            ref={fallbackRingOuterRef}
+            className="w-72 h-72 sm:w-96 sm:h-96 rounded-full border border-[#B7E36B]/30 shadow-[0_0_90px_rgba(183,227,107,0.14)]"
           />
-          <motion.div
-            initial={{ scale: 0.5, opacity: 0 }}
-            animate={{ scale: exiting ? 1.3 : 0.9, opacity: exiting ? 0 : 0.45 }}
-            transition={{ duration: 1.6, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute w-52 h-52 sm:w-64 sm:h-64 rounded-full border border-[#F1F0E8]/25"
+          <div
+            ref={fallbackRingInnerRef}
+            className="absolute w-52 h-52 sm:w-64 sm:h-64 rounded-full border border-[#F1F0E8]/22"
           />
         </div>
       )}
 
-      {/* Centerpiece Brand Reveal */}
-      <motion.div
-        initial={{ opacity: 0, scale: 0.9, y: 10 }}
-        animate={{
-          opacity: exiting ? 0 : 1,
-          scale: exiting ? 1.06 : 1,
-          y: exiting ? -8 : 0,
-        }}
-        transition={{ duration: 0.85, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      {/* Centerpiece Official Brand Reveal */}
+      <div
+        ref={logoFocusRef}
         className="relative z-10 flex flex-col items-center text-center select-none px-6"
       >
-        <div className="relative flex items-center justify-center">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.9, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="p-3.5 rounded-2xl bg-[#101211]/85 border border-[#303631] shadow-[0_0_50px_rgba(183,227,107,0.12)]"
-          >
-            <FinoraBrandMark className="w-12 h-12 sm:w-14 sm:h-14" />
-          </motion.div>
+        <div
+          ref={crestRef}
+          className="relative p-3.5 rounded-2xl bg-[#101211]/90 border border-[#303631] shadow-[0_0_60px_rgba(183,227,107,0.10)]"
+        >
+          <FinoraBrandMark className="w-12 h-12 sm:w-14 sm:h-14" />
         </div>
 
-        <motion.h1
-          initial={{ opacity: 0, letterSpacing: '0.28em' }}
-          animate={{ opacity: 1, letterSpacing: '0.16em' }}
-          transition={{ duration: 1.0, delay: 0.35, ease: [0.16, 1, 0.3, 1] }}
+        <h1
+          ref={wordmarkRef}
           className="font-editorial text-3xl sm:text-4xl font-normal text-[#F1F0E8] mt-6 pl-[0.16em]"
         >
           FINORA
-        </motion.h1>
+        </h1>
 
-        <motion.div
-          initial={{ scaleX: 0, opacity: 0 }}
-          animate={{ scaleX: 1, opacity: 1 }}
-          transition={{ duration: 0.85, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#B7E36B] to-transparent"
+        <div
+          ref={hairlineRef}
+          className="mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#B7E36B] to-transparent origin-center"
         />
 
-        <motion.p
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7, delay: 0.7, ease: [0.16, 1, 0.3, 1] }}
+        <p
+          ref={subtitleRef}
           className="mt-3 text-xs tracking-widest uppercase text-[#929890]"
         >
           Personal Financial Ledger
-        </motion.p>
-      </motion.div>
-    </motion.div>
+        </p>
+      </div>
+    </div>
   );
 }

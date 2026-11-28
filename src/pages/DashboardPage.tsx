@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Plus } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { CategoryDonutChart, MonthlyBarChart } from '../components/Charts';
-import { FinancialOrb3D } from '../components/FinancialOrb3D';
 import { CategoryIcon } from '../components/FinoraIcons';
 import { FluidBackground } from '../components/FluidBackground';
 import { MagneticButton } from '../components/MagneticButton';
@@ -15,6 +14,37 @@ import {
   type MonthlyStat,
   type PageId,
 } from '../types/finance';
+
+const FinoraKineticSculpture = lazy(() => import('../components/FinoraKineticSculpture'));
+
+function SculptureLoadingFallback({ isOverBudget }: { isOverBudget: boolean }) {
+  const accent = isOverBudget ? '#E07A5F' : '#B7E36B';
+  return (
+    <div className="w-full h-[270px] sm:h-[310px] flex items-center justify-center">
+      <svg
+        width="190"
+        height="170"
+        viewBox="0 0 210 190"
+        fill="none"
+        aria-label="Loading FINORA Kinetic Sculpture"
+      >
+        <path
+          d="M32 108C32 58 76 32 114 48C152 64 178 44 178 88C178 134 128 156 92 138C56 120 32 146 32 108Z"
+          stroke="#929890"
+          strokeOpacity="0.4"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M52 100C76 62 134 62 158 100C134 132 76 132 52 100Z"
+          stroke={accent}
+          strokeWidth="1.5"
+          strokeOpacity="0.55"
+        />
+      </svg>
+    </div>
+  );
+}
 
 interface DashboardPageProps {
   summary: FinancialSummary;
@@ -33,6 +63,7 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const [monthlyStats, setMonthlyStats] = useState<MonthlyStat[]>([]);
   const heroRef = useRef<HTMLDivElement | null>(null);
+  const hasAnimatedHeroRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -49,20 +80,21 @@ export function DashboardPage({
     };
   }, [summary.total_income, summary.total_expenses]);
 
-  // GSAP cinematic hero entrance synchronized with intro completion
+  // GSAP cinematic hero entrance synchronized with intro handoff
   useEffect(() => {
-    if (!introComplete) return;
+    if (!introComplete || hasAnimatedHeroRef.current) return;
+    hasAnimatedHeroRef.current = true;
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced || !heroRef.current) return;
 
     const ctx = gsap.context(() => {
       gsap.fromTo(
         '.hero-reveal',
-        { opacity: 0, y: 16 },
+        { opacity: 0, y: 14 },
         {
           opacity: 1,
           y: 0,
-          duration: 0.65,
+          duration: 0.72,
           stagger: 0.08,
           ease: 'power3.out',
           clearProps: 'transform',
@@ -297,10 +329,10 @@ export function DashboardPage({
             </div>
           </div>
 
-          {/* Signature Liquid-Metal 3D Sculpture Stage */}
+          {/* Signature FINORA Kinetic 3D Chrome Ribbon Sculpture Stage */}
           <div className="hero-reveal lg:col-span-5 flex flex-col justify-between rounded-2xl bg-[#171A18]/90 border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] overflow-hidden">
             <div className="px-5 pt-4 flex items-center justify-between">
-              <span className="text-xs text-[#929890]">Liquid-Metal Core</span>
+              <span className="text-xs text-[#929890]">FINORA Kinetic Sculpture</span>
               <span
                 className={`text-xs font-mono-num ${
                   summary.is_over_budget ? 'text-[#E07A5F]' : 'text-[#B7E36B]'
@@ -309,10 +341,12 @@ export function DashboardPage({
                 {summary.is_over_budget ? 'Over Limit' : 'Balanced'}
               </span>
             </div>
-            <FinancialOrb3D
-              balanceRatio={balanceRatio}
-              isOverBudget={summary.is_over_budget}
-            />
+            <Suspense fallback={<SculptureLoadingFallback isOverBudget={summary.is_over_budget} />}>
+              <FinoraKineticSculpture
+                balanceRatio={balanceRatio}
+                isOverBudget={summary.is_over_budget}
+              />
+            </Suspense>
           </div>
         </div>
       </section>
