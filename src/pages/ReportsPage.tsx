@@ -8,6 +8,8 @@ import {
   MonthlyBarChart,
   SpendingTrendChart,
 } from '../components/Charts';
+import { LazySculpture } from '../components/LazySculpture';
+import { FinoraLogo } from '../components/SidebarNav';
 import type { ReportsData } from '../types/finance';
 
 interface ReportsPageProps {
@@ -52,8 +54,14 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
   if (loading) {
     return (
       <div className="space-y-6">
-        <div className="h-28 rounded-2xl bg-[#171A18] border border-[#303631] animate-pulse" />
-        <div className="h-80 rounded-2xl bg-[#171A18] border border-[#303631] animate-pulse" />
+        <div className="rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] p-8 flex flex-col items-center justify-center gap-3">
+          <LazySculpture variant="loader" interactive={false} className="h-[150px] max-w-[260px]" />
+          <FinoraLogo />
+          <p className="text-xs tracking-[0.14em] uppercase text-[#929890]">
+            Compiling Financial Analytics
+          </p>
+        </div>
+        <div className="h-56 rounded-2xl bg-[#171A18]/80 border border-[#303631] animate-pulse" />
       </div>
     );
   }
@@ -223,6 +231,22 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         </div>
       </motion.div>
 
+      {report.monthly_statistics.length === 0 &&
+        report.total_expenses === 0 &&
+        report.total_income === 0 && (
+          <div className="p-8 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] text-center space-y-2">
+            <LazySculpture
+              variant="empty"
+              interactive={false}
+              className="h-[155px] max-w-[260px] mx-auto"
+            />
+            <p className="text-sm font-medium text-[#F1F0E8]">No analytics data yet</p>
+            <p className="text-xs text-[#929890] max-w-md mx-auto">
+              Add income or expense transactions to generate interactive monthly trends and category comparisons.
+            </p>
+          </div>
+        )}
+
       {/* Primary Interactive Monthly Charts (Period-Scoped) */}
       <AnimatePresence mode="wait">
         <motion.div
@@ -233,7 +257,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
           transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
           className="grid grid-cols-1 xl:grid-cols-12 gap-8"
         >
-          <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+          <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-editorial text-xl text-[#F1F0E8]">
@@ -252,7 +276,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
             <MonthlyBarChart data={filteredMonthly} currencySymbol={currencySymbol} />
           </div>
 
-          <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+          <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
             <div>
               <h3 className="font-editorial text-xl text-[#F1F0E8]">
                 Spending &amp; Income Trends
@@ -274,7 +298,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         className="grid grid-cols-1 xl:grid-cols-12 gap-8"
       >
-        <div className="xl:col-span-6 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-6 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div>
             <h3 className="font-editorial text-xl text-[#F1F0E8]">Expenses by Category</h3>
             <p className="text-xs text-[#929890] mt-0.5">
@@ -288,7 +312,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
           />
         </div>
 
-        <div className="xl:col-span-6 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-6 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div>
             <h3 className="font-editorial text-xl text-[#F1F0E8]">Category Spend Comparison</h3>
             <p className="text-xs text-[#929890] mt-0.5">

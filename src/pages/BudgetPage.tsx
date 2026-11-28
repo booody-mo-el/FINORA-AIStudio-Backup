@@ -163,7 +163,7 @@ export function BudgetPage({
 
       {/* Main Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <div className="lg:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)]">
+        <div className="lg:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)]">
           <h3 className="font-editorial text-xl text-[#F1F0E8]">Update Target</h3>
           <p className="text-xs text-[#929890] mt-1">
             Adjust your monthly budget limit anytime.
@@ -213,7 +213,7 @@ export function BudgetPage({
           </form>
         </div>
 
-        <div className="lg:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-6">
+        <div className="lg:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div>
               <h3 className="font-editorial text-xl text-[#F1F0E8]">Budget Ledger</h3>

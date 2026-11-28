@@ -348,17 +348,32 @@ export function AddTransactionPage({
               </span>
             </div>
             {txType === 'expense' && summary.monthly_budget > 0 && (
-              <div className="py-3 flex items-center justify-between text-sm">
-                <span className="text-[#929890]">
-                  Projected Budget Left ({projectedBudgetUsagePct}%)
-                </span>
-                <span
-                  className={`font-mono-num font-medium ${
-                    projectedRemainingBudget >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
-                  }`}
-                >
-                  {formatMoney(projectedRemainingBudget, currencySymbol)}
-                </span>
+              <div className="py-3 space-y-2.5">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-[#929890]">
+                    Projected Budget Left ({projectedBudgetUsagePct}%)
+                  </span>
+                  <span
+                    className={`font-mono-num font-medium ${
+                      projectedRemainingBudget >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
+                    }`}
+                  >
+                    {formatMoney(projectedRemainingBudget, currencySymbol)}
+                  </span>
+                </div>
+                <div className="relative h-1.5 w-full rounded-full bg-[#101211] border border-[#303631] overflow-hidden">
+                  <motion.div
+                    initial={false}
+                    animate={{
+                      scaleX: Math.min(Math.max(projectedBudgetUsagePct, 0), 100) / 100,
+                    }}
+                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ transformOrigin: 'left' }}
+                    className={`h-full w-full ${
+                      projectedRemainingBudget < 0 ? 'bg-[#E07A5F]' : 'bg-[#B7E36B]'
+                    }`}
+                  />
+                </div>
               </div>
             )}
             <div className="pt-4 flex items-baseline justify-between">

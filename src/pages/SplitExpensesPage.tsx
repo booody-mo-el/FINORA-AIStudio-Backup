@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Plus, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
+import { LazySculpture } from '../components/LazySculpture';
 import { MagneticButton } from '../components/MagneticButton';
 import type { SplitExpense } from '../types/finance';
 
@@ -270,8 +271,12 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
               ))}
             </div>
           ) : splits.length === 0 ? (
-            <div className="p-12 rounded-2xl bg-[#171A18] border border-[#303631] text-center space-y-2">
-              <Users className="w-6 h-6 text-[#B7E36B] mx-auto" />
+            <div className="p-10 rounded-2xl bg-[#171A18] border border-[#303631] text-center space-y-2.5">
+              <LazySculpture
+                variant="empty"
+                interactive={false}
+                className="h-[155px] max-w-[260px] mx-auto"
+              />
               <p className="text-sm font-medium text-[#F1F0E8]">No shared expenses yet</p>
               <p className="text-xs text-[#929890] max-w-sm mx-auto">
                 Enter a shared amount and participant names on the left to compute each person&apos;s share.
@@ -293,7 +298,7 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -8 }}
                       transition={{ duration: 0.3 }}
-                      className="p-5 sm:p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-4"
+                      className="p-5 sm:p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-4"
                     >
                       <div className="flex items-start justify-between gap-4">
                         <div>

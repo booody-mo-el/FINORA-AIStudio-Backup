@@ -1,4 +1,4 @@
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -9,7 +9,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { FinoraBrandMark } from './FinoraIcons';
+import { FinoraBrandMark, FinoraWordmark, type FinoraLogoVariant } from './FinoraIcons';
 import type { PageId } from '../types/finance';
 
 interface SidebarNavProps {
@@ -34,13 +34,11 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export function FinoraLogo() {
+export function FinoraLogo({ variant = 'metallic' }: { variant?: FinoraLogoVariant }) {
   return (
     <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-      <FinoraBrandMark className="w-7 h-7" />
-      <span className="font-sans text-[15px] font-semibold tracking-[0.16em] text-[#F1F0E8]">
-        FINORA
-      </span>
+      <FinoraBrandMark variant={variant} className="w-7 h-7" />
+      <FinoraWordmark variant={variant} className="h-[13px] w-auto" />
     </div>
   );
 }
@@ -77,10 +75,13 @@ export function SidebarNav({
             const Icon = item.icon;
             const isActive = activePage === item.id;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id)}
+                whileHover={{ x: isActive ? 0 : 2 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
                 className={`relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   isActive
                     ? 'text-[#F1F0E8]'
@@ -109,7 +110,7 @@ export function SidebarNav({
                   }`}
                 />
                 <span className="relative z-10">{item.label}</span>
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -128,18 +129,30 @@ export function SidebarNav({
         {renderNavContent(false)}
       </aside>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-[#101211]/85"
-            onClick={onCloseMobile}
-            aria-hidden="true"
-          />
-          <div className="relative w-72 max-w-[82vw] h-full z-10">
-            {renderNavContent(true)}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="fixed inset-0 bg-[#101211]/85 backdrop-blur-xs"
+              onClick={onCloseMobile}
+              aria-hidden="true"
+            />
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+              className="relative w-72 max-w-[82vw] h-full z-10"
+            >
+              {renderNavContent(true)}
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
     </>
   );
 }

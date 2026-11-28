@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Plus } from 'lucide-react';
@@ -12,6 +12,7 @@ import {
 } from '../components/Charts';
 import { CategoryIcon } from '../components/FinoraIcons';
 import { FluidBackground } from '../components/FluidBackground';
+import { LazySculpture } from '../components/LazySculpture';
 import { MagneticButton } from '../components/MagneticButton';
 import {
   CATEGORY_COLORS,
@@ -19,37 +20,6 @@ import {
   type MonthlyStat,
   type PageId,
 } from '../types/finance';
-
-const FinoraKineticSculpture = lazy(() => import('../components/FinoraKineticSculpture'));
-
-function SculptureLoadingFallback({ isOverBudget }: { isOverBudget: boolean }) {
-  const accent = isOverBudget ? '#E07A5F' : '#B7E36B';
-  return (
-    <div className="w-full h-[270px] sm:h-[310px] flex items-center justify-center">
-      <svg
-        width="190"
-        height="170"
-        viewBox="0 0 210 190"
-        fill="none"
-        aria-label="Loading FINORA Kinetic Sculpture"
-      >
-        <path
-          d="M32 108C32 58 76 32 114 48C152 64 178 44 178 88C178 134 128 156 92 138C56 120 32 146 32 108Z"
-          stroke="#929890"
-          strokeOpacity="0.4"
-          strokeWidth="5"
-          strokeLinecap="round"
-        />
-        <path
-          d="M52 100C76 62 134 62 158 100C134 132 76 132 52 100Z"
-          stroke={accent}
-          strokeWidth="1.5"
-          strokeOpacity="0.55"
-        />
-      </svg>
-    </div>
-  );
-}
 
 interface DashboardPageProps {
   summary: FinancialSummary;
@@ -175,10 +145,19 @@ export function DashboardPage({
         <div className="absolute inset-0 z-0 pointer-events-none opacity-80">
           <FluidBackground />
         </div>
-        {/* Legibility vignette protecting foreground typography */}
+        {/* Legibility vignette + controlled ambient radial glow */}
         <div
           aria-hidden="true"
           className="absolute inset-0 z-0 pointer-events-none bg-gradient-to-r from-[#101211]/85 via-[#101211]/55 to-[#101211]/75"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute -top-24 right-8 w-80 h-80 rounded-full pointer-events-none blur-3xl opacity-25"
+          style={{
+            background: summary.is_over_budget
+              ? 'radial-gradient(circle, rgba(224,122,95,0.45) 0%, rgba(16,18,17,0) 72%)'
+              : 'radial-gradient(circle, rgba(183,227,107,0.35) 0%, rgba(16,18,17,0) 72%)',
+          }}
         />
 
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
@@ -335,7 +314,7 @@ export function DashboardPage({
           </div>
 
           {/* Signature FINORA Kinetic 3D Chrome Ribbon Sculpture Stage */}
-          <div className="hero-reveal lg:col-span-5 flex flex-col justify-between rounded-2xl bg-[#171A18]/90 border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] overflow-hidden">
+          <div className="hero-reveal lg:col-span-5 flex flex-col justify-between rounded-2xl bg-[#171A18]/90 border border-[#303631] hover:border-[#424A43] transition-colors duration-300 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] overflow-hidden">
             <div className="px-5 pt-4 flex items-center justify-between">
               <span className="text-xs text-[#929890]">FINORA Kinetic Sculpture</span>
               <span
@@ -346,15 +325,16 @@ export function DashboardPage({
                 {summary.is_over_budget ? 'Over Limit' : 'Balanced'}
               </span>
             </div>
-            <Suspense fallback={<SculptureLoadingFallback isOverBudget={summary.is_over_budget} />}>
-              <FinoraKineticSculpture
-                balanceRatio={balanceRatio}
-                isOverBudget={summary.is_over_budget}
-              />
-            </Suspense>
+            <LazySculpture
+              variant="hero"
+              balanceRatio={balanceRatio}
+              isOverBudget={summary.is_over_budget}
+            />
           </div>
         </div>
       </section>
+
+      <div aria-hidden="true" className="h-px w-full bg-gradient-to-r from-transparent via-[#303631] to-transparent" />
 
       {/* Scroll-Triggered Visualizations Split */}
       <motion.section
@@ -362,9 +342,9 @@ export function DashboardPage({
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.12 }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="pt-8 border-t border-[#303631] grid grid-cols-1 xl:grid-cols-12 gap-8"
+        className="grid grid-cols-1 xl:grid-cols-12 gap-8"
       >
-        <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-editorial text-xl text-[#F1F0E8]">
@@ -391,7 +371,7 @@ export function DashboardPage({
           <MonthlyBarChart data={monthlyStats} currencySymbol={currencySymbol} />
         </div>
 
-        <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div>
             <h2 className="font-editorial text-xl text-[#F1F0E8]">
               Expense Categories
@@ -431,7 +411,7 @@ export function DashboardPage({
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
         className="grid grid-cols-1 xl:grid-cols-12 gap-8"
       >
-        <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-editorial text-xl text-[#F1F0E8]">
@@ -445,7 +425,7 @@ export function DashboardPage({
           <SpendingTrendChart data={monthlyStats} currencySymbol={currencySymbol} />
         </div>
 
-        <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+        <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="font-editorial text-xl text-[#F1F0E8]">
@@ -477,13 +457,15 @@ export function DashboardPage({
         </div>
       </motion.section>
 
+      <div aria-hidden="true" className="h-px w-full bg-gradient-to-r from-transparent via-[#303631] to-transparent" />
+
       {/* Scroll-Triggered Recent Transactions Ledger */}
       <motion.section
         initial={{ opacity: 0, y: 18 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.12 }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="pt-8 border-t border-[#303631] space-y-4"
+        className="space-y-4"
       >
         <div className="flex items-center justify-between">
           <div>
@@ -505,7 +487,13 @@ export function DashboardPage({
         </div>
 
         {summary.recent_transactions.length === 0 ? (
-          <div className="py-12 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] text-center space-y-3">
+          <div className="py-10 px-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] text-center space-y-3">
+            <LazySculpture
+              variant="empty"
+              interactive={false}
+              isOverBudget={summary.is_over_budget}
+              className="h-[155px] max-w-[260px] mx-auto"
+            />
             <p className="text-sm text-[#929890]">No transactions logged yet.</p>
             <button
               type="button"

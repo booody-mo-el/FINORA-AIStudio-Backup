@@ -4,6 +4,7 @@ import { Plus, Search, Trash2 } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { CategoryIcon } from '../components/FinoraIcons';
+import { LazySculpture } from '../components/LazySculpture';
 import { MagneticButton } from '../components/MagneticButton';
 import {
   CATEGORY_COLORS,
@@ -219,8 +220,13 @@ export function TransactionsPage({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="py-16 px-6 text-center space-y-3"
+            className="py-12 px-6 text-center space-y-3"
           >
+            <LazySculpture
+              variant="empty"
+              interactive={false}
+              className="h-[155px] max-w-[260px] mx-auto"
+            />
             <p className="text-base font-medium text-[#F1F0E8]">No matching transactions</p>
             <p className="text-xs text-[#929890] max-w-md mx-auto">
               Adjust your search or category filter, or add a new income or expense record.
@@ -259,11 +265,11 @@ export function TransactionsPage({
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, x: -12 }}
                         transition={{ duration: 0.24, delay: Math.min(idx * 0.025, 0.25) }}
-                        className="hover:bg-[#1D211E] transition-colors"
+                        className="group hover:bg-[#1D211E] transition-colors"
                       >
                         <td className="py-3.5 px-5 font-medium text-[#F1F0E8]">
                           <div className="flex items-center gap-3">
-                            <span className="w-7 h-7 rounded-md bg-[#101211] border border-[#303631] flex items-center justify-center shrink-0">
+                            <span className="w-7 h-7 rounded-md bg-[#101211] border border-[#303631] group-hover:border-[#49524A] transition-colors flex items-center justify-center shrink-0">
                               <CategoryIcon category={tx.category} color={dotColor} className="w-3.5 h-3.5" />
                             </span>
                             <span className="truncate max-w-[260px]">{tx.description}</span>

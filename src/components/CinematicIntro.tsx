@@ -1,169 +1,61 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import * as THREE from 'three';
-import { FinoraBrandMark } from './FinoraIcons';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { FinoraBrandMark, FinoraWordmark } from './FinoraIcons';
+import {
+  createBackdropShaderMaterial,
+  createFinora3DMonogram,
+  createIntroRibbonGeometry,
+  createLogoTextures,
+  createMetallicParticleField,
+  createWordmarkShaderMaterial,
+  type Finora3DMonogramBundle,
+  type LogoTextures,
+  type ParticleFieldBundle,
+} from './intro/introSceneHelpers';
 
 interface CinematicIntroProps {
   onHandoffStart?: () => void;
   onComplete: () => void;
 }
 
-function detectSoftwareOrReduced(): boolean {
+function probeIntroRuntime(): {
+  prefersReduced: boolean;
+  webglSupported: boolean;
+  isSoftwareGl: boolean;
+} {
   try {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      return { prefersReduced: true, webglSupported: false, isSoftwareGl: false };
+    }
     const canvas = document.createElement('canvas');
     const gl =
       (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
       (canvas.getContext('webgl') as WebGLRenderingContext | null);
-    if (!gl) return true;
+    if (!gl) {
+      return { prefersReduced: false, webglSupported: false, isSoftwareGl: true };
+    }
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param));
     gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return { prefersReduced: false, webglSupported: true, isSoftwareGl };
   } catch {
-    return true;
+    return { prefersReduced: false, webglSupported: false, isSoftwareGl: true };
   }
 }
 
-interface LogoTextures {
-  silverTex: THREE.CanvasTexture;
-  limeTex: THREE.CanvasTexture;
-  wordmarkTex: THREE.CanvasTexture;
-}
-
-function createLogoTextures(): LogoTextures {
-  // 1. Silver architectural F-crest texture (1024x1024, exact coordinates from finora-symbol.svg)
-  const silverCanvas = document.createElement('canvas');
-  silverCanvas.width = 1024;
-  silverCanvas.height = 1024;
-  const sCtx = silverCanvas.getContext('2d')!;
-  sCtx.save();
-  sCtx.scale(1024 / 64, 1024 / 64);
-
-  const silverGrad = sCtx.createLinearGradient(12, 10, 50, 54);
-  silverGrad.addColorStop(0, '#F7F6F0');
-  silverGrad.addColorStop(0.48, '#C8CCC3');
-  silverGrad.addColorStop(1, '#787E76');
-
-  const crestPath = new Path2D(
-    'M15 52V23.5C15 16.5964 20.5964 11 27.5 11H50L45.5 17.5H27.5C24.1863 17.5 21.5 20.1863 21.5 23.5V52H15Z'
-  );
-  sCtx.fillStyle = silverGrad;
-  sCtx.fill(crestPath);
-
-  // Base counterweight shadow
-  sCtx.fillStyle = 'rgba(16, 18, 17, 0.35)';
-  sCtx.fill(new Path2D('M15 47.5H21.5V52H15V47.5Z'));
-
-  // Subtle top bevel edge highlight
-  const sheenGrad = sCtx.createLinearGradient(14, 12, 48, 26);
-  sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-  sheenGrad.addColorStop(1, 'rgba(241, 240, 232, 0.14)');
-  sCtx.strokeStyle = sheenGrad;
-  sCtx.lineWidth = 1.25;
-  sCtx.lineCap = 'round';
-  sCtx.stroke(new Path2D('M16.2 23.5C16.2 17.2592 21.2592 12.2 27.5 12.2H48.2'));
-  sCtx.restore();
-
-  const silverTex = new THREE.CanvasTexture(silverCanvas);
-  silverTex.colorSpace = THREE.SRGBColorSpace;
-  silverTex.minFilter = THREE.LinearMipmapLinearFilter;
-  silverTex.magFilter = THREE.LinearFilter;
-  silverTex.generateMipmaps = true;
-  silverTex.needsUpdate = true;
-
-  // 2. Lime financial growth arc + apex node mask (R channel encodes stroke progress 0.08 -> 1.0)
-  const limeCanvas = document.createElement('canvas');
-  limeCanvas.width = 1024;
-  limeCanvas.height = 1024;
-  const lCtx = limeCanvas.getContext('2d')!;
-  lCtx.save();
-  lCtx.scale(1024 / 64, 1024 / 64);
-
-  const progressGrad = lCtx.createLinearGradient(20, 34, 51, 22);
-  progressGrad.addColorStop(0, 'rgb(20, 210, 120)');
-  progressGrad.addColorStop(0.68, 'rgb(185, 240, 150)');
-  progressGrad.addColorStop(1, 'rgb(245, 255, 190)');
-
-  lCtx.strokeStyle = progressGrad;
-  lCtx.lineWidth = 4.4;
-  lCtx.lineCap = 'round';
-  lCtx.lineJoin = 'round';
-  lCtx.stroke(new Path2D('M21.5 34.5H34.2C39 34.5 42.5 31.6 46.4 24.6'));
-
-  // Apex growth node
-  lCtx.fillStyle = 'rgb(255, 255, 220)';
-  lCtx.beginPath();
-  lCtx.arc(48.5, 22.5, 3, 0, Math.PI * 2);
-  lCtx.fill();
-  lCtx.restore();
-
-  const limeTex = new THREE.CanvasTexture(limeCanvas);
-  limeTex.colorSpace = THREE.NoColorSpace;
-  limeTex.minFilter = THREE.LinearMipmapLinearFilter;
-  limeTex.magFilter = THREE.LinearFilter;
-  limeTex.generateMipmaps = true;
-  limeTex.needsUpdate = true;
-
-  // 3. Geometric FINORA wordmark texture (1024x256, exact vector paths from finora-logo-full.svg)
-  const wordmarkCanvas = document.createElement('canvas');
-  wordmarkCanvas.width = 1024;
-  wordmarkCanvas.height = 256;
-  const wCtx = wordmarkCanvas.getContext('2d')!;
-  wCtx.save();
-  // Wordmark bounds in finora-logo-full.svg: x=[78..239.8] (center 158.9), y=[23.6..48.4] (center 36.0)
-  const wmScale = 5.1;
-  wCtx.translate(512 - 158.9 * wmScale, 128 - 36.0 * wmScale);
-  wCtx.scale(wmScale, wmScale);
-
-  const wmGrad = wCtx.createLinearGradient(78, 22, 244, 50);
-  wmGrad.addColorStop(0, '#F5F4EE');
-  wmGrad.addColorStop(0.65, '#E5E4DC');
-  wmGrad.addColorStop(1, '#C4C9C1');
-  wCtx.fillStyle = wmGrad;
-
-  const glyphs: Array<{ d: string; evenodd?: boolean }> = [
-    { d: 'M78 24H96V28H82.2V34.5H93.8V38.5H82.2V48H78V24Z' },
-    { d: 'M105.5 24H109.7V48H105.5V24Z' },
-    { d: 'M120.5 24H124.8L137.3 40.9V24H141.5V48H137.4L124.7 30.8V48H120.5V24Z' },
-    {
-      d: 'M164.5 23.6C171.7 23.6 177.1 28.9 177.1 36C177.1 43.1 171.7 48.4 164.5 48.4C157.3 48.4 151.9 43.1 151.9 36C151.9 28.9 157.3 23.6 164.5 23.6ZM164.5 27.5C159.7 27.5 156.2 31.1 156.2 36C156.2 40.9 159.7 44.5 164.5 44.5C169.3 44.5 172.8 40.9 172.8 36C172.8 31.1 169.3 27.5 164.5 27.5Z',
-      evenodd: true,
-    },
-    {
-      d: 'M187 24H198.2C203.2 24 206.5 26.9 206.5 31.4C206.5 35.1 204.2 37.8 200.4 38.6L207 48H202.1L196 39H191.2V48H187V24ZM191.2 27.8V35.3H197.7C200.6 35.3 202.3 33.8 202.3 31.5C202.3 29.2 200.6 27.8 197.7 27.8H191.2Z',
-      evenodd: true,
-    },
-    {
-      d: 'M225.4 24H229.9L239.8 48H235.3L232.9 42H222.2L219.8 48H215.4L225.4 24ZM223.7 38.2H231.4L227.6 28.6L223.7 38.2Z',
-      evenodd: true,
-    },
-  ];
-
-  for (const g of glyphs) {
-    const p = new Path2D(g.d);
-    if (g.evenodd) {
-      wCtx.fill(p, 'evenodd');
-    } else {
-      wCtx.fill(p);
-    }
-  }
-  wCtx.restore();
-
-  const wordmarkTex = new THREE.CanvasTexture(wordmarkCanvas);
-  wordmarkTex.colorSpace = THREE.SRGBColorSpace;
-  wordmarkTex.minFilter = THREE.LinearMipmapLinearFilter;
-  wordmarkTex.magFilter = THREE.LinearFilter;
-  wordmarkTex.generateMipmaps = true;
-  wordmarkTex.needsUpdate = true;
-
-  return { silverTex, limeTex, wordmarkTex };
-}
+const _lookTarget = new THREE.Vector3(0, 0, 0);
+const _camTargetPos = new THREE.Vector3();
 
 export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const skipBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const fallbackWrapRef = useRef<HTMLDivElement | null>(null);
   const fallbackCrestRef = useRef<HTMLDivElement | null>(null);
   const fallbackWordmarkRef = useRef<HTMLDivElement | null>(null);
@@ -176,14 +68,15 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
   onHandoffRef.current = onHandoffStart;
   onCompleteRef.current = onComplete;
 
+  const skipActionRef = useRef<(() => void) | null>(null);
   const [useFallback, setUseFallback] = useState(false);
 
   useEffect(() => {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const runtime = probeIntroRuntime();
     const rootEl = rootRef.current;
     if (!rootEl) return;
 
-    if (prefersReduced) {
+    if (runtime.prefersReduced) {
       setUseFallback(true);
       const reducedTl = gsap.timeline({
         onComplete: () => onCompleteRef.current(),
@@ -196,7 +89,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
           filter: 'blur(0px)',
         })
         .set(fallbackHairlineRef.current, { opacity: 1, scaleX: 1 })
-        .to({}, { duration: 0.28 })
+        .to({}, { duration: 0.25 })
         .call(() => onHandoffRef.current?.())
         .to(rootEl, { opacity: 0, duration: 0.4, ease: 'power2.out' });
 
@@ -206,53 +99,88 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
     }
 
     const container = mountRef.current;
-    const useSoftwareFallback = !container || detectSoftwareOrReduced();
-    if (useSoftwareFallback) {
+    const shouldUseSvgFallback = !container || !runtime.webglSupported;
+    if (shouldUseSvgFallback) {
       setUseFallback(true);
     }
 
-    // Master shader parameters animated directly by GSAP
-    const shaderState = {
+    // Master choreographed state animated by GSAP across the 4 stages
+    const introState = {
       ambient: 0,
+      rays: 0,
       lens: 0,
-      symbolReveal: 0,
-      flowReveal: 0,
-      metallicSweep: -0.65,
+      spineForm: 0,
+      crestForm: 0,
+      wingForm: 0,
+      ridgeReveal: 0,
+      silverSweep: -0.4,
+      limeSweep: -0.5,
+      metallicSweep: -0.8,
       wordmarkReveal: 0,
+      pulse: 0,
+      ribbonOpacity: 0,
+      ribbonExpand: 0,
+      particlesOpacity: 0,
       expand: 0,
       dissolve: 0,
+      camX: -0.44,
+      camY: -0.18,
+      camZ: 4.95,
+      camFov: 38,
     };
 
     let renderer: THREE.WebGLRenderer | null = null;
     let scene: THREE.Scene | null = null;
-    let camera: THREE.OrthographicCamera | null = null;
-    let quadGeo: THREE.PlaneGeometry | null = null;
-    let material: THREE.ShaderMaterial | null = null;
+    let camera: THREE.PerspectiveCamera | null = null;
+    let envRenderTarget: THREE.WebGLRenderTarget | null = null;
     let logoTextures: LogoTextures | null = null;
-    let uniforms: {
-      uTime: { value: number };
-      uAmbient: { value: number };
-      uLens: { value: number };
-      uSymbolReveal: { value: number };
-      uFlowReveal: { value: number };
-      uMetallicSweep: { value: number };
-      uWordmarkReveal: { value: number };
-      uExpand: { value: number };
-      uDissolve: { value: number };
-      uResolution: { value: THREE.Vector2 };
-      uSymbolSilverTex: { value: THREE.Texture };
-      uSymbolLimeTex: { value: THREE.Texture };
-      uWordmarkTex: { value: THREE.Texture };
-    } | null = null;
+    let monogramBundle: Finora3DMonogramBundle | null = null;
+
+    let backdropGeo: THREE.PlaneGeometry | null = null;
+    let backdropMat: THREE.ShaderMaterial | null = null;
+    let wordmarkGeo: THREE.PlaneGeometry | null = null;
+    let wordmarkMat: THREE.ShaderMaterial | null = null;
+    let wordmarkMesh: THREE.Mesh | null = null;
+
+    let chromeGeo: THREE.BufferGeometry | null = null;
+    let obsidianGeo: THREE.BufferGeometry | null = null;
+    let filamentGeo: THREE.BufferGeometry | null = null;
+    let chromeMat: THREE.MeshPhysicalMaterial | null = null;
+    let obsidianMat: THREE.MeshPhysicalMaterial | null = null;
+    let filamentMat: THREE.MeshStandardMaterial | null = null;
+    let particleBundle: ParticleFieldBundle | null = null;
+
     let rafId = 0;
+    let syncTimerId = 0;
     let disposed = false;
 
+    const updateResponsiveScale = () => {
+      if (!camera || !monogramBundle || !wordmarkMesh) return;
+      const dist = Math.max(camera.position.z - 0.35, 1.5);
+      const visibleH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+      const visibleW = visibleH * camera.aspect;
+      const responsive = THREE.MathUtils.clamp((visibleW * 0.72) / 1.95, 0.52, 1.08);
+      const expandScale = 1 + introState.expand * 0.08;
+      monogramBundle.group.scale.setScalar(responsive * expandScale);
+      monogramBundle.group.position.set(0, 0.27 * responsive, 0.35);
+
+      wordmarkMesh.scale.setScalar(responsive * expandScale);
+      wordmarkMesh.position.set(
+        0,
+        (-0.42 - (1 - introState.wordmarkReveal) * 0.04) * responsive,
+        0.38
+      );
+    };
+
     const handleResize = () => {
-      if (!renderer || !container || !uniforms) return;
+      if (!renderer || !container || !camera || !backdropMat) return;
       const w = Math.max(container.clientWidth, window.innerWidth);
       const h = Math.max(container.clientHeight, window.innerHeight);
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      uniforms.uResolution.value.set(w, h);
+      backdropMat.uniforms.uResolution.value.set(w, h);
+      updateResponsiveScale();
     };
 
     const handleContextLost = (e: Event) => {
@@ -260,19 +188,31 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
       setUseFallback(true);
     };
 
-    if (!useSoftwareFallback && container) {
+    let ribbonsGroup: THREE.Group | null = null;
+    let chromeRibbonMesh: THREE.Mesh | null = null;
+    let obsidianRibbonMesh: THREE.Mesh | null = null;
+    let filamentRibbonMesh: THREE.Mesh | null = null;
+    let rimLight: THREE.SpotLight | null = null;
+    let specularSweepLight: THREE.PointLight | null = null;
+
+    if (!shouldUseSvgFallback && container) {
       try {
+        const isSw = runtime.isSoftwareGl;
         renderer = new THREE.WebGLRenderer({
-          antialias: true,
+          antialias: !isSw,
           alpha: false,
           powerPreference: 'high-performance',
         });
+
         const width = Math.max(container.clientWidth, window.innerWidth);
         const height = Math.max(container.clientHeight, window.innerHeight);
+        const pixelRatio = isSw ? 1 : Math.min(window.devicePixelRatio, 2);
 
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(pixelRatio);
         renderer.setSize(width, height);
         renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
         renderer.domElement.style.display = 'block';
         renderer.domElement.style.width = '100%';
         renderer.domElement.style.height = '100%';
@@ -280,229 +220,334 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
         container.appendChild(renderer.domElement);
 
         scene = new THREE.Scene();
-        camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-        camera.position.z = 1;
+        camera = new THREE.PerspectiveCamera(introState.camFov, width / Math.max(height, 1), 0.1, 40);
+        camera.position.set(introState.camX, introState.camY, introState.camZ);
+        camera.lookAt(_lookTarget);
 
-        logoTextures = createLogoTextures();
+        // Procedural Studio Environment Map for authentic metallic chrome reflections
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const roomEnv = new RoomEnvironment();
+        envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+        scene.environment = envRenderTarget.texture;
+        roomEnv.dispose();
+        pmrem.dispose();
 
-        uniforms = {
-          uTime: { value: 0 },
-          uAmbient: { value: 0 },
-          uLens: { value: 0 },
-          uSymbolReveal: { value: 0 },
-          uFlowReveal: { value: 0 },
-          uMetallicSweep: { value: -0.65 },
-          uWordmarkReveal: { value: 0 },
-          uExpand: { value: 0 },
-          uDissolve: { value: 0 },
-          uResolution: { value: new THREE.Vector2(width, height) },
-          uSymbolSilverTex: { value: logoTextures.silverTex },
-          uSymbolLimeTex: { value: logoTextures.limeTex },
-          uWordmarkTex: { value: logoTextures.wordmarkTex },
-        };
+        // Calibrated 3-point studio light rig
+        const hemiLight = new THREE.HemisphereLight('#F1F0E8', '#090B0A', 0.45);
+        scene.add(hemiLight);
 
-        material = new THREE.ShaderMaterial({
-          uniforms,
-          vertexShader: `
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              gl_Position = vec4(position.xy, 0.0, 1.0);
-            }
-          `,
-          fragmentShader: `
-            precision highp float;
-            varying vec2 vUv;
+        const keyLight = new THREE.DirectionalLight('#F7F6F0', 1.85);
+        keyLight.position.set(4.5, 5.2, 4.4);
+        scene.add(keyLight);
 
-            uniform float uTime;
-            uniform float uAmbient;
-            uniform float uLens;
-            uniform float uSymbolReveal;
-            uniform float uFlowReveal;
-            uniform float uMetallicSweep;
-            uniform float uWordmarkReveal;
-            uniform float uExpand;
-            uniform float uDissolve;
-            uniform vec2 uResolution;
+        const fillLight = new THREE.DirectionalLight('#929890', 0.72);
+        fillLight.position.set(-4.6, 1.4, 3.2);
+        scene.add(fillLight);
 
-            uniform sampler2D uSymbolSilverTex;
-            uniform sampler2D uSymbolLimeTex;
-            uniform sampler2D uWordmarkTex;
+        rimLight = new THREE.SpotLight('#B7E36B', 5.2, 16, 0.72, 0.85, 2);
+        rimLight.position.set(-2.6, -1.5, -3.2);
+        scene.add(rimLight);
 
-            void main() {
-              vec2 aspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
-              vec2 p = (vUv - 0.5) * aspect;
+        specularSweepLight = new THREE.PointLight('#F1F0E8', 3.4, 9, 2);
+        specularSweepLight.position.set(-2.2, 1.2, 2.5);
+        scene.add(specularSweepLight);
 
-              // Responsive scale factor so portrait viewports keep full emblem + wordmark inside frame
-              float responsiveScale = clamp(aspect.x / 0.72, 0.56, 1.0);
-              vec2 sp = p / responsiveScale;
+        // 1. Fullscreen Gravitational Lens + Volumetric Rays Backdrop
+        backdropGeo = new THREE.PlaneGeometry(2, 2);
+        backdropMat = createBackdropShaderMaterial(width, height);
+        const backdropMesh = new THREE.Mesh(backdropGeo, backdropMat);
+        backdropMesh.renderOrder = -10;
+        backdropMesh.frustumCulled = false;
+        scene.add(backdropMesh);
 
-              // Deep obsidian black #050605 transitioning seamlessly into #101211
-              vec3 deepBlack = vec3(0.0196, 0.0235, 0.0196);
-              vec3 targetBg = vec3(0.0627, 0.0706, 0.0667);
-              vec3 baseColor = mix(deepBlack, targetBg, uDissolve);
+        // 2. Sculpted 3D Liquid Chrome Ribbons framing the central emblem
+        ribbonsGroup = new THREE.Group();
+        ribbonsGroup.position.set(0, 0.05, -0.35);
+        scene.add(ribbonsGroup);
 
-              vec3 silver = vec3(0.945, 0.941, 0.910);
-              vec3 titanium = vec3(0.573, 0.596, 0.565);
-              vec3 lime = vec3(0.718, 0.890, 0.420);
-              vec3 brightLime = vec3(0.867, 0.965, 0.678);
+        const segT = isSw ? 104 : 196;
+        const segR = isSw ? 10 : 16;
 
-              // Gravitational lens field centered around the emblem anchor
-              vec2 lensCenter = vec2(0.0, 0.045);
-              vec2 lp = sp - lensCenter;
-              float r = length(lp);
-              float angle = atan(lp.y, lp.x);
-
-              // Subtle ambient horizon glow before lens crystallizes
-              float ambientRadial = exp(-r * r * 5.0) * uAmbient * (1.0 - uDissolve * 0.7);
-
-              // Calm gravitational light bending
-              float baseRadius = mix(0.115, 0.215, uLens) + uExpand * 0.68;
-              float warpStrength = 0.032 * uLens * (1.0 - uExpand * 0.85);
-              vec2 lensedP = lp - normalize(lp + 1e-4) * (warpStrength / (r + 0.11));
-              float lensedR = length(lensedP);
-
-              // Primary silver Einstein ring + slow azimuthal shimmer
-              float ringDist = abs(r - baseRadius);
-              float angularMod = 0.78 + 0.22 * sin(angle * 2.0 - uTime * 0.8);
-              float primaryRing = exp(-ringDist * 42.0) * angularMod * uLens;
-
-              // Secondary lime refraction caustic arc
-              float arcDist = abs(r - (baseRadius + 0.038));
-              float arcMask = smoothstep(-0.35, 0.85, cos(angle * 2.0 + uTime * 0.52));
-              float limeArc = exp(-arcDist * 54.0) * arcMask * uLens;
-
-              // Inner halo orbiting the FINORA symbol
-              float innerCaustic = exp(-abs(lensedR - 0.155) * 24.0) * 0.3 * uLens;
-              float coreHorizon = smoothstep(0.06, 0.18, r);
-
-              float fieldFade = 1.0 - smoothstep(0.35, 1.0, uDissolve);
-
-              vec3 light = vec3(0.0);
-              light += mix(titanium, lime, 0.38) * (ambientRadial * 0.16);
-              light += silver * (primaryRing * 0.44 * coreHorizon);
-              light += lime * ((limeArc * 0.42 + innerCaustic * 0.28) * coreHorizon);
-
-              // Expansive handoff light wave
-              float handoffWave = exp(-abs(r - (0.20 + uExpand * 0.92)) * 16.0) * uExpand * (1.0 - uDissolve);
-              light += mix(silver, lime, 0.48) * (handoffWave * 0.34);
-
-              // --- INTEGRATED FINORA SYMBOL INSIDE THE GRAVITATIONAL LENS ---
-              float logoFocusScale = 1.0 + uExpand * 0.11;
-              float symSize = 0.215 * logoFocusScale;
-              vec2 symCenter = vec2(0.0, 0.055 + uExpand * 0.008);
-              // Subtle optical pinch settles to 0 as symbol locks into focus
-              float pinch = (1.0 - uSymbolReveal) * 0.035;
-              vec2 symLocal = (sp - symCenter) / symSize;
-              symLocal -= normalize(symLocal + 1e-4) * (pinch / (length(symLocal) + 0.35));
-              vec2 symUv = symLocal + 0.5;
-
-              float inSymBounds =
-                step(0.0, symUv.x) * step(symUv.x, 1.0) *
-                step(0.0, symUv.y) * step(symUv.y, 1.0);
-
-              vec4 silverSample = texture2D(uSymbolSilverTex, clamp(symUv, 0.0, 1.0)) * inSymBounds;
-              vec4 limeSample = texture2D(uSymbolLimeTex, clamp(symUv, 0.0, 1.0)) * inSymBounds;
-
-              // Subtle obsidian housing aura behind symbol inside lens core
-              float emblemBackplate = exp(-dot(symLocal, symLocal) * 6.5) * uSymbolReveal * 0.26;
-              baseColor = mix(baseColor, vec3(0.035, 0.042, 0.038), emblemBackplate * fieldFade);
-
-              // Animated metallic reflection sweep across the silver F-crest
-              float diagCoord = (symUv.x - 0.5) * 0.85 + (symUv.y - 0.5) * 0.55;
-              float sweepBand = exp(-pow((diagCoord - uMetallicSweep) * 6.2, 2.0));
-              float crestRim = smoothstep(0.0, 1.0, silverSample.a) * (0.14 + 0.86 * sweepBand);
-              vec3 crestColor = silverSample.rgb * (0.86 + 0.28 * uSymbolReveal) +
-                                mix(silver, brightLime, 0.18) * (sweepBand * 0.42 * silverSample.a);
-
-              // Progressive lime flow reveal along the curve & apex node
-              float flowThreshold = smoothstep(
-                limeSample.r - 0.16,
-                limeSample.r + 0.02,
-                uFlowReveal * 1.16
-              );
-              float limeAlpha = limeSample.a * flowThreshold * uSymbolReveal;
-              float flowPulse = 0.82 + 0.18 * sin(uTime * 2.2 - limeSample.r * 5.0);
-              vec3 limeGlowCol = mix(lime, brightLime, 0.32 + 0.25 * sweepBand) * (1.05 * flowPulse);
-
-              // Soft luminous halo emitted directly by the lime growth stroke into the lens field
-              float haloBlur = 0.0;
-              vec2 texel = vec2(0.008);
-              haloBlur += texture2D(uSymbolLimeTex, clamp(symUv + vec2(texel.x, 0.0), 0.0, 1.0)).a;
-              haloBlur += texture2D(uSymbolLimeTex, clamp(symUv - vec2(texel.x, 0.0), 0.0, 1.0)).a;
-              haloBlur += texture2D(uSymbolLimeTex, clamp(symUv + vec2(0.0, texel.y), 0.0, 1.0)).a;
-              haloBlur += texture2D(uSymbolLimeTex, clamp(symUv - vec2(0.0, texel.y), 0.0, 1.0)).a;
-              haloBlur *= 0.25 * inSymBounds * flowThreshold * uSymbolReveal;
-
-              // --- INTEGRATED GEOMETRIC FINORA WORDMARK ---
-              vec2 wmSize = vec2(0.37 * logoFocusScale, 0.0925 * logoFocusScale);
-              vec2 wmCenter = vec2(0.0, -0.095 - (1.0 - uWordmarkReveal) * 0.014);
-              vec2 wmUv = (sp - wmCenter) / wmSize + 0.5;
-              float inWmBounds =
-                step(0.0, wmUv.x) * step(wmUv.x, 1.0) *
-                step(0.0, wmUv.y) * step(wmUv.y, 1.0);
-
-              // Gentle optical tracking convergence during reveal
-              vec2 wmSampleUv = vec2(
-                (wmUv.x - 0.5) * mix(1.12, 1.0, uWordmarkReveal) + 0.5,
-                wmUv.y
-              );
-              vec4 wmSample = texture2D(uWordmarkTex, clamp(wmSampleUv, 0.0, 1.0)) * inWmBounds;
-              float wmSweep = exp(-pow(((wmUv.x - 0.5) - uMetallicSweep * 0.85) * 4.5, 2.0));
-              vec3 wmColor = wmSample.rgb + silver * (wmSweep * 0.22 * wmSample.a);
-
-              // Crisp horizontal lime accent hairline beneath the wordmark
-              vec2 lineP = sp - vec2(0.0, -0.158);
-              float lineHalfW = 0.095 * uWordmarkReveal;
-              float hairline =
-                smoothstep(lineHalfW, lineHalfW * 0.25, abs(lineP.x)) *
-                exp(-abs(lineP.y) * 950.0) *
-                uWordmarkReveal;
-
-              // Composite scene -> lens light -> logo emission & geometry -> seamless handoff dissolve
-              float logoOpacity = 1.0 - smoothstep(0.18, 0.92, uDissolve);
-              vec3 color = baseColor + light * fieldFade;
-
-              color += lime * (haloBlur * 0.32 * logoOpacity);
-              color = mix(color, crestColor, silverSample.a * uSymbolReveal * logoOpacity);
-              color += silver * (crestRim * 0.08 * uSymbolReveal * logoOpacity);
-              color = mix(color, limeGlowCol, clamp(limeAlpha * 1.08, 0.0, 1.0) * logoOpacity);
-              color = mix(color, wmColor, wmSample.a * uWordmarkReveal * logoOpacity);
-              color += mix(titanium, lime, 0.8) * (hairline * 0.72 * logoOpacity);
-
-              gl_FragColor = vec4(color, 1.0);
-            }
-          `,
+        const chromePts: THREE.Vector3[] = [];
+        const chromeSteps = 48;
+        for (let i = 0; i < chromeSteps; i++) {
+          const t = (i / chromeSteps) * Math.PI * 2;
+          const r = 1.68 + 0.24 * Math.cos(3 * t);
+          chromePts.push(
+            new THREE.Vector3(
+              r * Math.cos(t) * 1.15,
+              r * Math.sin(t) * 0.72 + 0.26 * Math.sin(2 * t),
+              0.42 * Math.sin(3 * t + 0.4) - 0.18 * Math.cos(t)
+            )
+          );
+        }
+        chromeGeo = createIntroRibbonGeometry({
+          points: chromePts,
+          closed: true,
+          tubularSegments: segT,
+          radialSegments: segR,
+          width: 0.145,
+          thickness: 0.032,
+          widthVariation: 0.34,
+          lobeFreq: 3,
+          twistTurns: 1,
+          twistOffset: 0.25,
         });
+        chromeMat = new THREE.MeshPhysicalMaterial({
+          color: '#ECEDE8',
+          metalness: 0.98,
+          roughness: 0.075,
+          anisotropy: 0.88,
+          anisotropyRotation: 0.35,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 1.65,
+          transparent: true,
+          opacity: 0,
+        });
+        chromeRibbonMesh = new THREE.Mesh(chromeGeo, chromeMat);
+        chromeRibbonMesh.renderOrder = 1;
+        ribbonsGroup.add(chromeRibbonMesh);
 
-        quadGeo = new THREE.PlaneGeometry(2, 2);
-        const quad = new THREE.Mesh(quadGeo, material);
-        scene.add(quad);
+        const obsPts: THREE.Vector3[] = [];
+        const obsSteps = 44;
+        for (let i = 0; i < obsSteps; i++) {
+          const t = (i / obsSteps) * Math.PI * 2;
+          const r = 1.52 + 0.2 * Math.sin(2 * t + 0.6);
+          obsPts.push(
+            new THREE.Vector3(
+              r * Math.cos(-t + 0.8) * 1.08,
+              r * Math.sin(-t + 0.8) * 0.78 + 0.22 * Math.cos(2 * t),
+              0.38 * Math.cos(2 * t - 0.3)
+            )
+          );
+        }
+        obsidianGeo = createIntroRibbonGeometry({
+          points: obsPts,
+          closed: true,
+          tubularSegments: isSw ? 96 : 168,
+          radialSegments: segR,
+          width: 0.11,
+          thickness: 0.026,
+          widthVariation: 0.28,
+          lobeFreq: 2,
+          twistTurns: 1,
+          twistOffset: 1.05,
+        });
+        obsidianMat = new THREE.MeshPhysicalMaterial({
+          color: '#292F2A',
+          metalness: 0.92,
+          roughness: 0.24,
+          anisotropy: 0.86,
+          clearcoat: 0.55,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.38,
+          transparent: true,
+          opacity: 0,
+        });
+        obsidianRibbonMesh = new THREE.Mesh(obsidianGeo, obsidianMat);
+        obsidianRibbonMesh.renderOrder = 1;
+        ribbonsGroup.add(obsidianRibbonMesh);
+
+        const filPts: THREE.Vector3[] = [];
+        const filSteps = 40;
+        for (let i = 0; i < filSteps; i++) {
+          const t = (i / filSteps) * Math.PI * 2;
+          const r = 1.42 + 0.16 * Math.cos(2 * t - 0.5);
+          filPts.push(
+            new THREE.Vector3(
+              r * Math.cos(t + 0.45) * 1.12,
+              r * Math.sin(t + 0.45) * 0.68 - 0.16 * Math.sin(3 * t),
+              0.32 * Math.sin(2 * t + 0.3)
+            )
+          );
+        }
+        filamentGeo = createIntroRibbonGeometry({
+          points: filPts,
+          closed: true,
+          tubularSegments: isSw ? 84 : 140,
+          radialSegments: 10,
+          width: 0.032,
+          thickness: 0.011,
+          widthVariation: 0.22,
+          lobeFreq: 3,
+          twistTurns: 2,
+          twistOffset: 0,
+        });
+        filamentMat = new THREE.MeshStandardMaterial({
+          color: '#B7E36B',
+          metalness: 0.82,
+          roughness: 0.18,
+          emissive: '#B7E36B',
+          emissiveIntensity: 0.22,
+          envMapIntensity: 1.25,
+          transparent: true,
+          opacity: 0,
+        });
+        filamentRibbonMesh = new THREE.Mesh(filamentGeo, filamentMat);
+        filamentRibbonMesh.renderOrder = 1;
+        ribbonsGroup.add(filamentRibbonMesh);
+
+        // 3. Depth-Layered Floating Metallic Bokeh Particles
+        const particleCount = isSw ? 72 : 210;
+        particleBundle = createMetallicParticleField(particleCount, pixelRatio);
+        particleBundle.points.renderOrder = 2;
+        scene.add(particleBundle.points);
+
+        // 4. Sculpted 3D Metallic FINORA Monogram (True 3D ribbons forming the brand mark)
+        monogramBundle = createFinora3DMonogram(isSw);
+        scene.add(monogramBundle.group);
+
+        // 5. Custom Geometric FINORA Wordmark beneath the 3D Symbol
+        const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+        logoTextures = createLogoTextures(maxAniso);
+        wordmarkGeo = new THREE.PlaneGeometry(1.78, 0.356);
+        wordmarkMat = createWordmarkShaderMaterial(logoTextures);
+        wordmarkMesh = new THREE.Mesh(wordmarkGeo, wordmarkMat);
+        wordmarkMesh.renderOrder = 8;
+        scene.add(wordmarkMesh);
+
+        updateResponsiveScale();
+        if (!isSw) {
+          renderer.compile(scene, camera);
+        }
 
         window.addEventListener('resize', handleResize);
 
         const startMs = performance.now();
-        const renderLoop = (now: number) => {
-          if (disposed || !renderer || !scene || !camera || !uniforms) return;
-          uniforms.uTime.value = (now - startMs) / 1000;
-          uniforms.uAmbient.value = shaderState.ambient;
-          uniforms.uLens.value = shaderState.lens;
-          uniforms.uSymbolReveal.value = shaderState.symbolReveal;
-          uniforms.uFlowReveal.value = shaderState.flowReveal;
-          uniforms.uMetallicSweep.value = shaderState.metallicSweep;
-          uniforms.uWordmarkReveal.value = shaderState.wordmarkReveal;
-          uniforms.uExpand.value = shaderState.expand;
-          uniforms.uDissolve.value = shaderState.dissolve;
+
+        const renderFrame = (now: number) => {
+          if (disposed || !renderer || !scene || !camera) return;
+          const t = (now - startMs) / 1000;
+
+          // Update cinematic camera dolly & subtle FOV breathing
+          camera.position.set(introState.camX, introState.camY, introState.camZ);
+          if (Math.abs(camera.fov - introState.camFov) > 0.005) {
+            camera.fov = introState.camFov;
+            camera.updateProjectionMatrix();
+          }
+          camera.lookAt(_lookTarget);
+
+          if (backdropMat) {
+            backdropMat.uniforms.uTime.value = t;
+            backdropMat.uniforms.uAmbient.value = introState.ambient;
+            backdropMat.uniforms.uRays.value = introState.rays;
+            backdropMat.uniforms.uLens.value = introState.lens;
+            backdropMat.uniforms.uPulse.value = introState.pulse;
+            backdropMat.uniforms.uExpand.value = introState.expand;
+            backdropMat.uniforms.uDissolve.value = introState.dissolve;
+            backdropMat.uniforms.uCamOffset.value.set(introState.camX, introState.camY);
+          }
+
+          if (ribbonsGroup && chromeMat && obsidianMat && filamentMat) {
+            ribbonsGroup.rotation.y = t * 0.14 - 0.18;
+            ribbonsGroup.rotation.x = 0.24 + Math.sin(t * 0.45) * 0.05;
+            ribbonsGroup.rotation.z = -0.1 + Math.cos(t * 0.38) * 0.04;
+            ribbonsGroup.scale.setScalar(1.0 + introState.ribbonExpand * 0.48);
+
+            if (chromeRibbonMesh) {
+              chromeRibbonMesh.rotation.z = t * 0.08;
+            }
+            if (obsidianRibbonMesh) {
+              obsidianRibbonMesh.rotation.y = -t * 0.1;
+            }
+            if (filamentRibbonMesh) {
+              filamentRibbonMesh.rotation.x = t * 0.12;
+            }
+
+            const pulseGlow = Math.sin(introState.pulse * Math.PI);
+            chromeMat.opacity = introState.ribbonOpacity * 0.96;
+            obsidianMat.opacity = introState.ribbonOpacity * 0.92;
+            filamentMat.opacity = introState.ribbonOpacity * 0.88;
+            filamentMat.emissiveIntensity = 0.22 + pulseGlow * 0.85;
+          }
+
+          if (specularSweepLight) {
+            specularSweepLight.position.x = introState.silverSweep * 3.2;
+            specularSweepLight.position.y = 0.9 + Math.sin(t * 0.9) * 0.3;
+          }
+
+          if (rimLight) {
+            rimLight.intensity = 4.6 + Math.sin(introState.pulse * Math.PI) * 5.8;
+          }
+
+          if (particleBundle) {
+            particleBundle.material.uniforms.uTime.value = t;
+            particleBundle.material.uniforms.uOpacity.value = introState.particlesOpacity;
+            particleBundle.material.uniforms.uPulse.value = introState.pulse;
+          }
+
+          if (monogramBundle && wordmarkMesh && wordmarkMat) {
+            updateResponsiveScale();
+
+            monogramBundle.update({
+              spineForm: introState.spineForm,
+              crestForm: introState.crestForm,
+              wingForm: introState.wingForm,
+              ridgeReveal: introState.ridgeReveal,
+              silverSweep: introState.silverSweep,
+              limeSweep: introState.limeSweep,
+              pulse: introState.pulse,
+              dissolve: introState.dissolve,
+              time: t,
+            });
+
+            _camTargetPos.set(
+              camera.position.x * 0.35,
+              camera.position.y * 0.35,
+              camera.position.z
+            );
+            wordmarkMesh.lookAt(_camTargetPos);
+
+            wordmarkMat.uniforms.uWordmarkReveal.value = introState.wordmarkReveal;
+            wordmarkMat.uniforms.uMetallicSweep.value = introState.metallicSweep;
+            wordmarkMat.uniforms.uLimeSweep.value = introState.limeSweep;
+            wordmarkMat.uniforms.uPulse.value = introState.pulse;
+            wordmarkMat.uniforms.uDissolve.value = introState.dissolve;
+          }
+
           renderer.render(scene, camera);
-          rafId = requestAnimationFrame(renderLoop);
+
+          if (isSw) {
+            const gl = renderer.getContext() as WebGL2RenderingContext;
+            const sync = typeof gl.fenceSync === 'function'
+              ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+              : null;
+            gl.flush();
+            if (sync) {
+              const poll = () => {
+                if (disposed) {
+                  gl.deleteSync(sync);
+                  return;
+                }
+                const status = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+                if (status === gl.UNSIGNALED) {
+                  syncTimerId = window.setTimeout(poll, 5);
+                } else {
+                  gl.deleteSync(sync);
+                  syncTimerId = window.setTimeout(() => {
+                    if (!disposed) renderFrame(performance.now());
+                  }, 60);
+                }
+              };
+              syncTimerId = window.setTimeout(poll, 5);
+            } else {
+              syncTimerId = window.setTimeout(() => {
+                if (!disposed) renderFrame(performance.now());
+              }, 80);
+            }
+          } else {
+            rafId = requestAnimationFrame(renderFrame);
+          }
         };
-        rafId = requestAnimationFrame(renderLoop);
+
+        rafId = requestAnimationFrame(renderFrame);
       } catch {
         setUseFallback(true);
       }
     }
 
-    // Master GSAP Timeline driving the unified WebGL composition & handoff
+    // Master GSAP Timeline: Choreographed multi-stage cinematic reveal -> focal pulse -> continuous handoff
     const tl = gsap.timeline({
       defaults: { ease: 'power3.out' },
       onComplete: () => {
@@ -510,7 +555,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
       },
     });
 
-    if (useSoftwareFallback) {
+    if (shouldUseSvgFallback) {
       gsap.set(fallbackWrapRef.current, { opacity: 1, scale: 1, filter: 'blur(0px)' });
       gsap.set(fallbackCrestRef.current, { opacity: 0, scale: 0.9, y: 8, filter: 'blur(6px)' });
       gsap.set(fallbackWordmarkRef.current, { opacity: 0, y: 6, filter: 'blur(4px)' });
@@ -554,43 +599,124 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
         }, 2.35)
         .to(rootEl, { opacity: 0, duration: 0.85, ease: 'power2.inOut' }, 2.45);
     } else {
-      // Stage 1: Deep black -> subtle ambient glow (0.05s -> 0.95s)
-      tl.to(shaderState, { ambient: 1, duration: 0.9, ease: 'sine.inOut' }, 0.05)
-        // Stage 2: Gravitational lens develops calmly (0.35s -> 1.90s)
-        .to(shaderState, { lens: 1, duration: 1.55, ease: 'power2.inOut' }, 0.35)
-        // Stage 3: Symbol crest, lime growth stroke, metallic sheen, and wordmark resolve inside shader
-        .to(shaderState, { symbolReveal: 1, duration: 1.15, ease: 'power3.out' }, 0.55)
-        .to(shaderState, { flowReveal: 1, duration: 1.15, ease: 'power2.inOut' }, 0.85)
-        .to(shaderState, { metallicSweep: 0.95, duration: 1.55, ease: 'sine.inOut' }, 0.95)
-        .to(shaderState, { wordmarkReveal: 1, duration: 1.05, ease: 'power3.out' }, 1.08)
-        // Stage 4: Synchronized continuous expansion & dissolve into dashboard
-        .call(() => onHandoffRef.current?.(), undefined, 2.52)
+      // STAGE 1 — Atmospheric Opening: nearly black screen, silver light reflection & metallic particles
+      tl.to(introState, { ambient: 1, rays: 0.85, duration: 0.95, ease: 'sine.inOut' }, 0.05)
+        .to(introState, { particlesOpacity: 0.95, duration: 1.2, ease: 'power2.out' }, 0.14)
+        // STAGE 2 — Symbol Formation: metallic ribbons emerge, curve and assemble the 3D monogram
         .to(
-          shaderState,
-          { expand: 1, dissolve: 1, duration: 1.05, ease: 'power2.inOut' },
-          2.52
+          introState,
+          {
+            camX: 0,
+            camY: 0.02,
+            camZ: 4.35,
+            camFov: 35.5,
+            duration: 1.65,
+            ease: 'power2.inOut',
+          },
+          0.32
         )
+        .to(introState, { lens: 0.95, duration: 1.35, ease: 'power2.inOut' }, 0.35)
+        .to(introState, { spineForm: 1, duration: 0.88, ease: 'power2.out' }, 0.42)
+        .to(introState, { crestForm: 1, duration: 1.15, ease: 'power2.inOut' }, 0.56)
+        .to(introState, { wingForm: 1, duration: 1.02, ease: 'power3.out' }, 0.95)
+        .to(introState, { silverSweep: 1.35, duration: 1.4, ease: 'sine.inOut' }, 0.85)
+        .to(introState, { ribbonOpacity: 0.92, duration: 1.35, ease: 'power2.out' }, 0.72)
+        // STAGE 3 — Wordmark Reveal: FINORA appears beneath symbol + silver light sweep across letters
+        .to(introState, { wordmarkReveal: 1, duration: 0.9, ease: 'power3.out' }, 1.68)
+        .to(introState, { metallicSweep: 1.05, duration: 1.25, ease: 'sine.inOut' }, 1.72)
+        // STAGE 4 — Cinematic Finish: restrained #B7E36B highlight passes across symbol & camera pulls back
+        .to(introState, { ridgeReveal: 1, duration: 0.75, ease: 'power2.out' }, 2.35)
+        .to(introState, { limeSweep: 1.35, duration: 0.95, ease: 'sine.inOut' }, 2.42)
+        .to(introState, { pulse: 1, duration: 0.58, ease: 'sine.inOut' }, 2.52)
+        .to(introState, { pulse: 0, duration: 0.55, ease: 'sine.out' }, 3.1)
         .to(
-          rootEl,
-          { opacity: 0, duration: 0.88, ease: 'power2.inOut' },
+          introState,
+          {
+            camZ: 5.55,
+            camFov: 38.5,
+            duration: 1.45,
+            ease: 'power2.inOut',
+          },
           2.65
-        );
+        )
+        // Seamless Handoff into FINORA Dashboard
+        .call(() => onHandoffRef.current?.(), undefined, 3.3)
+        .to(
+          introState,
+          {
+            expand: 1,
+            dissolve: 1,
+            ribbonExpand: 1,
+            ribbonOpacity: 0,
+            particlesOpacity: 0,
+            duration: 1.0,
+            ease: 'power2.inOut',
+          },
+          3.3
+        )
+        .to(rootEl, { opacity: 0, duration: 0.85, ease: 'power2.inOut' }, 3.45);
     }
+
+    if (skipBtnRef.current) {
+      gsap.fromTo(
+        skipBtnRef.current,
+        { opacity: 0, y: 6 },
+        { opacity: 0.75, y: 0, duration: 0.55, delay: 0.75, ease: 'power2.out' }
+      );
+    }
+
+    let skipped = false;
+    skipActionRef.current = () => {
+      if (skipped || disposed) return;
+      skipped = true;
+      tl.kill();
+      onHandoffRef.current?.();
+      gsap.to(introState, {
+        expand: 1,
+        dissolve: 1,
+        ribbonOpacity: 0,
+        particlesOpacity: 0,
+        duration: 0.45,
+        ease: 'power2.inOut',
+      });
+      gsap.to(rootEl, {
+        opacity: 0,
+        duration: 0.48,
+        ease: 'power2.inOut',
+        onComplete: () => onCompleteRef.current(),
+      });
+    };
 
     return () => {
       disposed = true;
       tl.kill();
       cancelAnimationFrame(rafId);
+      clearTimeout(syncTimerId);
       window.removeEventListener('resize', handleResize);
+
       if (logoTextures) {
-        logoTextures.silverTex.dispose();
-        logoTextures.limeTex.dispose();
         logoTextures.wordmarkTex.dispose();
       }
+      if (monogramBundle) {
+        for (const g of monogramBundle.geometries) g.dispose();
+        for (const m of monogramBundle.materials) m.dispose();
+      }
+      backdropGeo?.dispose();
+      backdropMat?.dispose();
+      wordmarkGeo?.dispose();
+      wordmarkMat?.dispose();
+      chromeGeo?.dispose();
+      obsidianGeo?.dispose();
+      filamentGeo?.dispose();
+      chromeMat?.dispose();
+      obsidianMat?.dispose();
+      filamentMat?.dispose();
+      particleBundle?.geometry.dispose();
+      particleBundle?.material.dispose();
+      envRenderTarget?.dispose();
+
       if (renderer) {
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
-        quadGeo?.dispose();
-        material?.dispose();
         renderer.dispose();
         if (renderer.domElement.parentNode === container) {
           container?.removeChild(renderer.domElement);
@@ -607,10 +733,10 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
     >
       <h1 className="sr-only">FINORA — Personal Financial Ledger</h1>
 
-      {/* Unified WebGL Gravitational Lens & Logo Composition */}
+      {/* 3D WebGL Scene: Volumetric Rays, Gravitational Lens, Liquid Chrome Ribbons, Bokeh Particles & Integrated Logo */}
       <div ref={mountRef} className="absolute inset-0 pointer-events-none" />
 
-      {/* Accessible Reduced-Motion / Software-WebGL Fallback */}
+      {/* Accessible Reduced-Motion / Zero-WebGL Fallback */}
       {useFallback && (
         <>
           <div
@@ -638,11 +764,8 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
               <FinoraBrandMark framed={false} className="w-14 h-14 sm:w-16 sm:h-16" />
             </div>
 
-            <div
-              ref={fallbackWordmarkRef}
-              className="mt-5 font-sans text-2xl sm:text-3xl font-semibold tracking-[0.22em] text-[#F1F0E8] pl-[0.22em]"
-            >
-              FINORA
+            <div ref={fallbackWordmarkRef} className="mt-5">
+              <FinoraWordmark className="h-6 sm:h-7 w-auto" />
             </div>
 
             <div
@@ -652,6 +775,16 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
           </div>
         </>
       )}
+
+      {/* Subtle Skip Control (non-obtrusive, fades in softly) */}
+      <button
+        ref={skipBtnRef}
+        type="button"
+        onClick={() => skipActionRef.current?.()}
+        className="fixed bottom-6 right-6 z-20 min-h-[40px] px-3 py-2 text-xs font-medium text-[#929890] hover:text-[#F1F0E8] transition-colors cursor-pointer opacity-0"
+      >
+        Skip Intro
+      </button>
     </div>
   );
 }

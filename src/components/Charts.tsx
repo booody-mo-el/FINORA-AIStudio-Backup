@@ -273,7 +273,12 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
   const expenseGradId = `expense-bar-${uid}`;
 
   return (
-    <div className="space-y-4">
+    <motion.div
+      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="space-y-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#929890]">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -405,7 +410,7 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -430,7 +435,12 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
   const incAreaId = `trend-inc-${uid}`;
 
   return (
-    <div className="space-y-4">
+    <motion.div
+      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="space-y-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#929890]">
         <div className="flex items-center gap-5">
           <span className="inline-flex items-center gap-2">
@@ -507,7 +517,7 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
           </AreaChart>
         </ResponsiveContainer>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -560,7 +570,12 @@ export function CategoryComparisonChart({ data, currencySymbol }: CategoryCompar
   }
 
   return (
-    <div className="h-60 w-full">
+    <motion.div
+      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="h-60 w-full"
+    >
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <BarChart
           data={sorted}
@@ -601,7 +616,7 @@ export function CategoryComparisonChart({ data, currencySymbol }: CategoryCompar
           </Bar>
         </BarChart>
       </ResponsiveContainer>
-    </div>
+    </motion.div>
   );
 }
 

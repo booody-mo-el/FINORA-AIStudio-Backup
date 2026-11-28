@@ -4,6 +4,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Menu, Plus } from 'lucide-react';
 import { api } from './api/client';
 import { CinematicIntro } from './components/CinematicIntro';
+import { LazySculpture } from './components/LazySculpture';
 import { FinoraLogo, SidebarNav } from './components/SidebarNav';
 import { AddTransactionPage } from './pages/AddTransactionPage';
 import { BudgetPage } from './pages/BudgetPage';
@@ -179,17 +180,23 @@ export default function App() {
 
             {loading ? (
               <div className="space-y-6">
-                <div className="h-72 rounded-2xl bg-[#171A18] border border-[#303631] animate-pulse" />
-                <div className="h-24 rounded-2xl bg-[#171A18] border border-[#303631] animate-pulse" />
+                <div className="rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] p-8 flex flex-col items-center justify-center gap-3">
+                  <LazySculpture variant="loader" interactive={false} className="h-[150px] max-w-[260px]" />
+                  <FinoraLogo />
+                  <p className="text-xs tracking-[0.14em] uppercase text-[#929890]">
+                    Synchronizing Ledger
+                  </p>
+                </div>
+                <div className="h-24 rounded-2xl bg-[#171A18]/80 border border-[#303631] animate-pulse" />
               </div>
             ) : (
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activePage}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, y: 10, scale: 0.995 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.996 }}
+                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                 >
                   {activePage === 'dashboard' && (
                     <DashboardPage
