@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
-import { CategoryDonutChart, MonthlyBarChart } from '../components/Charts';
+import {
+  CategoryComparisonChart,
+  CategoryDonutChart,
+  MonthlyBarChart,
+  SpendingTrendChart,
+} from '../components/Charts';
 import type { ReportsData } from '../types/finance';
 
 interface ReportsPageProps {
@@ -10,6 +15,11 @@ interface ReportsPageProps {
 }
 
 type PeriodFilter = 'all' | '3m' | '1m';
+
+function computePctDelta(curr: number, prev: number): number | null {
+  if (prev <= 0) return null;
+  return Math.round(((curr - prev) / prev) * 100);
+}
 
 export function ReportsPage({ currencySymbol }: ReportsPageProps) {
   const [report, setReport] = useState<ReportsData | null>(null);
@@ -63,14 +73,37 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         ? report.monthly_statistics.slice(-1)
         : report.monthly_statistics;
 
-  const momExpenseDelta = (() => {
-    const stats = report.monthly_statistics;
-    if (stats.length < 2) return null;
-    const prev = stats[stats.length - 2];
-    const curr = stats[stats.length - 1];
-    if (!prev || prev.expenses <= 0) return null;
-    return Math.round(((curr.expenses - prev.expenses) / prev.expenses) * 100);
-  })();
+  // Compute exact real totals for the active reporting period from SQLite monthly statistics
+  const hasMonthly = filteredMonthly.length > 0;
+  const periodIncome =
+    period === 'all' || !hasMonthly
+      ? report.total_income
+      : filteredMonthly.reduce((acc, m) => acc + m.income, 0);
+  const periodExpenses =
+    period === 'all' || !hasMonthly
+      ? report.total_expenses
+      : filteredMonthly.reduce((acc, m) => acc + m.expenses, 0);
+  const periodNet =
+    period === 'all' || !hasMonthly
+      ? report.remaining_balance
+      : periodIncome - periodExpenses;
+  const periodSavingsRate =
+    periodIncome > 0 ? Math.round((periodNet / periodIncome) * 100) : null;
+
+  const periodScopeLabel =
+    period === '3m'
+      ? 'Last 3 months'
+      : period === '1m'
+        ? filteredMonthly[0]?.label || 'Latest month'
+        : 'All recorded periods';
+
+  const stats = report.monthly_statistics;
+  const prevMonth = stats.length >= 2 ? stats[stats.length - 2] : null;
+  const latestMonth = stats.length >= 1 ? stats[stats.length - 1] : null;
+  const momExpenseDelta =
+    prevMonth && latestMonth ? computePctDelta(latestMonth.expenses, prevMonth.expenses) : null;
+  const momIncomeDelta =
+    prevMonth && latestMonth ? computePctDelta(latestMonth.income, prevMonth.income) : null;
 
   return (
     <div className="space-y-8">
@@ -78,7 +111,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         <div>
           <h2 className="font-editorial text-3xl text-[#F1F0E8]">Financial Reports</h2>
           <p className="text-xs text-[#929890] mt-1">
-            Real-time category distribution and monthly spending analytics from SQLite.
+            Interactive monthly spending analytics, period comparisons, and category breakdowns.
           </p>
         </div>
 
@@ -115,7 +148,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         </div>
       </div>
 
-      {/* Editorial 3-Column Summary Band */}
+      {/* Period-Responsive 3-Column Summary Band */}
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -123,39 +156,117 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         className="grid grid-cols-1 md:grid-cols-3 border-y border-[#303631] divide-y md:divide-y-0 md:divide-x divide-[#303631]"
       >
         <div className="py-5 md:pr-6">
-          <p className="text-xs text-[#929890]">Total Income</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[#929890]">Period Income</p>
+            {momIncomeDelta !== null && (
+              <span
+                className={`font-mono-num text-[11px] ${
+                  momIncomeDelta >= 0 ? 'text-[#B7E36B]' : 'text-[#E07A5F]'
+                }`}
+              >
+                MoM {momIncomeDelta > 0 ? `+${momIncomeDelta}%` : `${momIncomeDelta}%`}
+              </span>
+            )}
+          </div>
           <AnimatedCounter
-            value={report.total_income}
+            value={periodIncome}
             symbol={currencySymbol}
             className="font-editorial-num text-3xl text-[#B7E36B] mt-1.5 block"
           />
-          <p className="text-xs text-[#929890] mt-1">Cumulative recorded income</p>
+          <p className="text-xs text-[#929890] mt-1">{periodScopeLabel}</p>
         </div>
 
         <div className="py-5 md:px-6">
-          <p className="text-xs text-[#929890]">Total Expenses</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[#929890]">Period Expenses</p>
+            {momExpenseDelta !== null && (
+              <span
+                className={`font-mono-num text-[11px] ${
+                  momExpenseDelta <= 0 ? 'text-[#B7E36B]' : 'text-[#E07A5F]'
+                }`}
+              >
+                MoM {momExpenseDelta > 0 ? `+${momExpenseDelta}%` : `${momExpenseDelta}%`}
+              </span>
+            )}
+          </div>
           <AnimatedCounter
-            value={report.total_expenses}
+            value={periodExpenses}
             symbol={currencySymbol}
             className="font-editorial-num text-3xl text-[#F1F0E8] mt-1.5 block"
           />
-          <p className="text-xs text-[#929890] mt-1">Cumulative recorded expenses</p>
+          <p className="text-xs text-[#929890] mt-1">{periodScopeLabel}</p>
         </div>
 
         <div className="py-5 md:pl-6">
-          <p className="text-xs text-[#929890]">Remaining Balance</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[#929890]">Net Cashflow</p>
+            {periodSavingsRate !== null && (
+              <span
+                className={`font-mono-num text-[11px] ${
+                  periodSavingsRate >= 0 ? 'text-[#B7E36B]' : 'text-[#E07A5F]'
+                }`}
+              >
+                {periodSavingsRate >= 0 ? `+${periodSavingsRate}%` : `${periodSavingsRate}%`} saved
+              </span>
+            )}
+          </div>
           <AnimatedCounter
-            value={report.remaining_balance}
+            value={periodNet}
             symbol={currencySymbol}
             className={`font-editorial-num text-3xl mt-1.5 block ${
-              report.remaining_balance >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
+              periodNet >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
             }`}
           />
-          <p className="text-xs text-[#929890] mt-1">Total Income minus Total Expenses</p>
+          <p className="text-xs text-[#929890] mt-1">
+            {period === 'all' ? 'Cumulative Income minus Expenses' : `Net flow · ${periodScopeLabel}`}
+          </p>
         </div>
       </motion.div>
 
-      {/* Scroll-Triggered Charts */}
+      {/* Primary Interactive Monthly Charts (Period-Scoped) */}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={`monthly-charts-${period}`}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          className="grid grid-cols-1 xl:grid-cols-12 gap-8"
+        >
+          <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-editorial text-xl text-[#F1F0E8]">
+                  Monthly Income vs. Expenses
+                </h3>
+                <p className="text-xs text-[#929890] mt-0.5">
+                  Interactive comparison with net cashflow trend line ({periodScopeLabel})
+                </p>
+              </div>
+              {momExpenseDelta !== null && (
+                <span className="font-mono-num text-xs text-[#F1F0E8] whitespace-nowrap shrink-0">
+                  MoM Spend {momExpenseDelta > 0 ? `+${momExpenseDelta}%` : `${momExpenseDelta}%`}
+                </span>
+              )}
+            </div>
+            <MonthlyBarChart data={filteredMonthly} currencySymbol={currencySymbol} />
+          </div>
+
+          <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+            <div>
+              <h3 className="font-editorial text-xl text-[#F1F0E8]">
+                Spending &amp; Income Trends
+              </h3>
+              <p className="text-xs text-[#929890] mt-0.5">
+                Cashflow trajectory across {periodScopeLabel.toLowerCase()}
+              </p>
+            </div>
+            <SpendingTrendChart data={filteredMonthly} currencySymbol={currencySymbol} />
+          </div>
+        </motion.div>
+      </AnimatePresence>
+
+      {/* Category Distribution & Ranked Category Comparison */}
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         whileInView={{ opacity: 1, y: 0 }}
@@ -167,7 +278,7 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
           <div>
             <h3 className="font-editorial text-xl text-[#F1F0E8]">Expenses by Category</h3>
             <p className="text-xs text-[#929890] mt-0.5">
-              Distribution across Food, Transportation, Shopping, Education, and Other
+              All-time distribution across Food, Transportation, Shopping, Education, and Other
             </p>
           </div>
           <CategoryDonutChart
@@ -178,21 +289,14 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
         </div>
 
         <div className="xl:col-span-6 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="font-editorial text-xl text-[#F1F0E8]">Monthly Spending Statistics</h3>
-              <p className="text-xs text-[#929890] mt-0.5">
-                Monthly income versus expenses with net cashflow trend line
-              </p>
-            </div>
-            {momExpenseDelta !== null && (
-              <span className="font-mono-num text-xs text-[#F1F0E8] whitespace-nowrap shrink-0">
-                MoM {momExpenseDelta > 0 ? `+${momExpenseDelta}%` : `${momExpenseDelta}%`}
-              </span>
-            )}
+          <div>
+            <h3 className="font-editorial text-xl text-[#F1F0E8]">Category Spend Comparison</h3>
+            <p className="text-xs text-[#929890] mt-0.5">
+              Ranked cumulative expenditure per category with entry counts on hover
+            </p>
           </div>
-          <MonthlyBarChart
-            data={filteredMonthly}
+          <CategoryComparisonChart
+            data={report.expenses_by_category}
             currencySymbol={currencySymbol}
           />
         </div>
@@ -220,28 +324,44 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
                   <th className="py-3 px-6">Month</th>
                   <th className="py-3 px-4 text-right">Income</th>
                   <th className="py-3 px-4 text-right">Expenses</th>
-                  <th className="py-3 px-6 text-right">Net Flow</th>
+                  <th className="py-3 px-4 text-right">Net Flow</th>
+                  <th className="py-3 px-6 text-right">Savings Rate</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#303631]/70 text-sm">
-                {filteredMonthly.map((m) => (
-                  <tr key={m.month} className="hover:bg-[#1D211E] transition-colors">
-                    <td className="py-3 px-6 font-medium text-[#F1F0E8]">{m.label}</td>
-                    <td className="py-3 px-4 text-right font-mono-num text-[#B7E36B]">
-                      {formatMoney(m.income, currencySymbol)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono-num text-[#F1F0E8]">
-                      {formatMoney(m.expenses, currencySymbol)}
-                    </td>
-                    <td
-                      className={`py-3 px-6 text-right font-mono-num font-medium ${
-                        m.net >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
-                      }`}
-                    >
-                      {formatMoney(m.net, currencySymbol)}
-                    </td>
-                  </tr>
-                ))}
+                {filteredMonthly.map((m) => {
+                  const rate =
+                    m.income > 0 ? Math.round(((m.income - m.expenses) / m.income) * 100) : null;
+                  return (
+                    <tr key={m.month} className="hover:bg-[#1D211E] transition-colors">
+                      <td className="py-3 px-6 font-medium text-[#F1F0E8]">{m.label}</td>
+                      <td className="py-3 px-4 text-right font-mono-num text-[#B7E36B]">
+                        {formatMoney(m.income, currencySymbol)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono-num text-[#F1F0E8]">
+                        {formatMoney(m.expenses, currencySymbol)}
+                      </td>
+                      <td
+                        className={`py-3 px-4 text-right font-mono-num font-medium ${
+                          m.net >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
+                        }`}
+                      >
+                        {formatMoney(m.net, currencySymbol)}
+                      </td>
+                      <td
+                        className={`py-3 px-6 text-right font-mono-num text-xs ${
+                          rate === null
+                            ? 'text-[#929890]'
+                            : rate >= 0
+                              ? 'text-[#B7E36B]'
+                              : 'text-[#E07A5F]'
+                        }`}
+                      >
+                        {rate === null ? '—' : `${rate >= 0 ? '+' : ''}${rate}%`}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -38,7 +38,7 @@ export function FinoraLogo() {
   return (
     <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
       <FinoraBrandMark className="w-7 h-7" />
-      <span className="font-editorial text-lg font-medium tracking-tight text-[#F1F0E8]">
+      <span className="font-sans text-[15px] font-semibold tracking-[0.16em] text-[#F1F0E8]">
         FINORA
       </span>
     </div>

@@ -1,0 +1,51 @@
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="finora-sym-silver" x1="12" y1="10" x2="50" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7F6F0" />
+      <stop offset="48%" stop-color="#C8CCC3" />
+      <stop offset="100%" stop-color="#767C74" />
+    </linearGradient>
+    <linearGradient id="finora-sym-sheen" x1="14" y1="12" x2="48" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#F1F0E8" stop-opacity="0.1" />
+    </linearGradient>
+    <linearGradient id="finora-sym-lime" x1="20" y1="36" x2="52" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9ED44B" />
+      <stop offset="55%" stop-color="#B7E36B" />
+      <stop offset="100%" stop-color="#DDF6AD" />
+    </linearGradient>
+  </defs>
+
+  <!-- Precision architectural F spine and ascending top horizon -->
+  <path
+    d="M15 52V23.5C15 16.5964 20.5964 11 27.5 11H50L45.5 17.5H27.5C24.1863 17.5 21.5 20.1863 21.5 23.5V52H15Z"
+    fill="url(#finora-sym-silver)"
+  />
+
+  <!-- Crisp metallic top-edge bevel highlight -->
+  <path
+    d="M16.2 23.5C16.2 17.2592 21.2592 12.2 27.5 12.2H48.2"
+    stroke="url(#finora-sym-sheen)"
+    stroke-width="1.1"
+    stroke-linecap="round"
+  />
+
+  <!-- Connected flowing lime-green financial growth vector -->
+  <path
+    d="M21.5 34.5H34.2C39 34.5 42.5 31.6 46.4 24.6"
+    stroke="url(#finora-sym-lime)"
+    stroke-width="4.4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Precision apex node -->
+  <circle cx="48.5" cy="22.5" r="3" fill="#B7E36B" />
+
+  <!-- Subtle dark obsidian counterweight base accent -->
+  <path
+    d="M15 47.5H21.5V52H15V47.5Z"
+    fill="#101211"
+    fill-opacity="0.35"
+  />
+</svg>

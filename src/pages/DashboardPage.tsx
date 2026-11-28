@@ -4,7 +4,12 @@ import { motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Plus } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
-import { CategoryDonutChart, MonthlyBarChart } from '../components/Charts';
+import {
+  BudgetBalanceVisual,
+  CategoryDonutChart,
+  MonthlyBarChart,
+  SpendingTrendChart,
+} from '../components/Charts';
 import { CategoryIcon } from '../components/FinoraIcons';
 import { FluidBackground } from '../components/FluidBackground';
 import { MagneticButton } from '../components/MagneticButton';
@@ -415,6 +420,60 @@ export function DashboardPage({
               </button>
             </div>
           )}
+        </div>
+      </motion.section>
+
+      {/* Spending Trajectory & Budget / Available Balance Visuals */}
+      <motion.section
+        initial={{ opacity: 0, y: 18 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.12 }}
+        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+        className="grid grid-cols-1 xl:grid-cols-12 gap-8"
+      >
+        <div className="xl:col-span-7 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="font-editorial text-xl text-[#F1F0E8]">
+                Spending &amp; Income Trends
+              </h2>
+              <p className="text-xs text-[#929890] mt-0.5">
+                Cumulative monthly spending trajectory compared with incoming cashflow
+              </p>
+            </div>
+          </div>
+          <SpendingTrendChart data={monthlyStats} currencySymbol={currencySymbol} />
+        </div>
+
+        <div className="xl:col-span-5 p-6 rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-5">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2 className="font-editorial text-xl text-[#F1F0E8]">
+                Budget &amp; Balance Health
+              </h2>
+              <p className="text-xs text-[#929890] mt-0.5">
+                Real-time budget utilization and retained cashflow share
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('budget')}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#B7E36B] hover:underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Budget</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <BudgetBalanceVisual
+            totalIncome={summary.total_income}
+            totalExpenses={summary.total_expenses}
+            remainingBalance={summary.remaining_balance}
+            monthlyBudget={summary.monthly_budget}
+            remainingBudget={summary.remaining_budget}
+            budgetUsagePercent={summary.budget_usage_percent}
+            isOverBudget={summary.is_over_budget}
+            currencySymbol={currencySymbol}
+          />
         </div>
       </motion.section>
 
