@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "FINORA — Personal Finance",
+  "short_name": "FINORA",
+  "description": "Your finances, one tap away.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#101211",
+  "theme_color": "#101211",
+  "icons": [
+    {
+      "src": "/finora-app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
