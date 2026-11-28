@@ -30,7 +30,7 @@ export function PWAInstallPrompt({ enabled }: { enabled: boolean }) {
   const ios = typeof navigator !== 'undefined' && isIosSafari();
 
   useEffect(() => {
-    if (!enabled || isStandalone()) return;
+    if (isStandalone()) return;
 
     const dismissedAt = Number(localStorage.getItem(DISMISS_KEY) || 0);
     if (dismissedAt && Date.now() - dismissedAt < DISMISS_FOR) return;
@@ -43,7 +43,6 @@ export function PWAInstallPrompt({ enabled }: { enabled: boolean }) {
     const handleBeforeInstall = (event: Event) => {
       event.preventDefault();
       setInstallEvent(event as InstallPromptEvent);
-      reveal();
     };
     const handleInstalled = () => {
       setInstalled(true);
@@ -55,14 +54,16 @@ export function PWAInstallPrompt({ enabled }: { enabled: boolean }) {
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleInstalled);
 
-    if (isIosSafari()) reveal();
+    // Capture the browser event even while the cinematic intro is playing.
+    // Reveal the card only after the app has handed off to the dashboard.
+    if (enabled && (installEvent || isIosSafari())) reveal();
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleInstalled);
       if (revealTimer) window.clearTimeout(revealTimer);
     };
-  }, [enabled]);
+  }, [enabled, installEvent]);
 
   const dismiss = () => {
     localStorage.setItem(DISMISS_KEY, String(Date.now()));
