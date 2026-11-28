@@ -5,6 +5,7 @@ import { Menu, Plus } from 'lucide-react';
 import { api } from './api/client';
 import { CinematicIntro } from './components/CinematicIntro';
 import { LazySculpture } from './components/LazySculpture';
+import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { FinoraLogo, SidebarNav } from './components/SidebarNav';
 import { AddTransactionPage } from './pages/AddTransactionPage';
 import { BudgetPage } from './pages/BudgetPage';
@@ -103,6 +104,8 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <PWAInstallPrompt enabled={introComplete} />
+
       {!introComplete && (
         <CinematicIntro
           onHandoffStart={() => setIntroHandoff(true)}
