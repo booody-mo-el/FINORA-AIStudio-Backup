@@ -1,4 +1,5 @@
 import { Suspense, lazy, useId } from 'react';
+import { ErrorBoundary } from './ErrorBoundary';
 import type { FinoraKineticSculptureProps, SculptureVariant } from './FinoraKineticSculpture';
 
 const FinoraKineticSculpture = lazy(() => import('./FinoraKineticSculpture'));
@@ -63,23 +64,25 @@ export function LazySculpture({
   className,
   interactive = true,
 }: FinoraKineticSculptureProps) {
+  const fallbackNode = (
+    <LazySculptureFallback
+      variant={variant}
+      isOverBudget={isOverBudget}
+      className={className}
+    />
+  );
+
   return (
-    <Suspense
-      fallback={
-        <LazySculptureFallback
-          variant={variant}
+    <ErrorBoundary fallback={fallbackNode}>
+      <Suspense fallback={fallbackNode}>
+        <FinoraKineticSculpture
+          balanceRatio={balanceRatio}
           isOverBudget={isOverBudget}
+          variant={variant}
           className={className}
+          interactive={interactive}
         />
-      }
-    >
-      <FinoraKineticSculpture
-        balanceRatio={balanceRatio}
-        isOverBudget={isOverBudget}
-        variant={variant}
-        className={className}
-        interactive={interactive}
-      />
-    </Suspense>
+      </Suspense>
+    </ErrorBoundary>
   );
 }

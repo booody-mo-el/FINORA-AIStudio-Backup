@@ -9,7 +9,10 @@ export function createLogoTextures(maxAnisotropy = 4): LogoTextures {
   const wordmarkCanvas = document.createElement('canvas');
   wordmarkCanvas.width = 1024;
   wordmarkCanvas.height = 204;
-  const wCtx = wordmarkCanvas.getContext('2d')!;
+  const wCtx = wordmarkCanvas.getContext('2d');
+  if (!wCtx) {
+    throw new Error('Unable to acquire 2D canvas context for wordmark texture.');
+  }
   wCtx.save();
 
   const wmScale = 5.4;

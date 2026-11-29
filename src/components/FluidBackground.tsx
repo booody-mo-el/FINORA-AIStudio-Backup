@@ -377,6 +377,11 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       const fbo = gl!.createFramebuffer()!;
       gl!.bindFramebuffer(gl!.FRAMEBUFFER, fbo);
       gl!.framebufferTexture2D(gl!.FRAMEBUFFER, gl!.COLOR_ATTACHMENT0, gl!.TEXTURE_2D, texture, 0);
+      if (gl!.checkFramebufferStatus(gl!.FRAMEBUFFER) !== gl!.FRAMEBUFFER_COMPLETE) {
+        gl!.deleteFramebuffer(fbo);
+        gl!.deleteTexture(texture);
+        throw new Error('Incomplete WebGL2 float framebuffer');
+      }
       gl!.viewport(0, 0, w, h);
       gl!.clear(gl!.COLOR_BUFFER_BIT);
 
@@ -419,11 +424,21 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     const dyeW = Math.round(aspect >= 1 ? dyeRes * aspect : dyeRes);
     const dyeH = Math.round(aspect >= 1 ? dyeRes : dyeRes / aspect);
 
-    const velocity = createDoubleFBO(simW, simH, rg16f, gl.RG, linearFilter);
-    const dye = createDoubleFBO(dyeW, dyeH, rgba16f, gl.RGBA, linearFilter);
-    const divergence = createFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
-    const curl = createFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
-    const pressure = createDoubleFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
+    let velocity: DoubleFBO;
+    let dye: DoubleFBO;
+    let divergence: FBO;
+    let curl: FBO;
+    let pressure: DoubleFBO;
+    try {
+      velocity = createDoubleFBO(simW, simH, rg16f, gl.RG, linearFilter);
+      dye = createDoubleFBO(dyeW, dyeH, rgba16f, gl.RGBA, linearFilter);
+      divergence = createFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
+      curl = createFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
+      pressure = createDoubleFBO(simW, simH, r16f, gl.RED, gl.NEAREST);
+    } catch {
+      setFallbackMode(true);
+      return;
+    }
 
     function blit(target: FBO | null) {
       if (target === null) {

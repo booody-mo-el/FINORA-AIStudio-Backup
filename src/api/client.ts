@@ -8,8 +8,15 @@ import type {
   TransactionType,
 } from '../types/finance';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function resolveApiUrl(url: string): string {
+  if (!API_BASE || /^https?:\/\//i.test(url)) return url;
+  return `${API_BASE}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetch(resolveApiUrl(url), {
     headers: {
       'Content-Type': 'application/json',
       ...(options?.headers || {}),
@@ -17,13 +24,26 @@ async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
     ...options,
   });
 
-  const payload = await response.json().catch(() => ({}));
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    if (!response.ok) {
+      throw new Error(`Request failed (${response.status})`);
+    }
+    throw new Error(
+      'API endpoint returned non-JSON content. Ensure the FINORA Worker or backend server handles /api/* routes.'
+    );
+  }
+
+  const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const message =
-      typeof payload?.error === 'string'
+      payload && typeof payload.error === 'string'
         ? payload.error
         : `Request failed (${response.status})`;
     throw new Error(message);
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid JSON response from FINORA API.');
   }
   return payload as T;
 }

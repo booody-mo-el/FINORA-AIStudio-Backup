@@ -99,8 +99,8 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
     }
 
     const container = mountRef.current;
-    const shouldUseSvgFallback = !container || !runtime.webglSupported;
-    if (shouldUseSvgFallback) {
+    let webglActive = Boolean(container && runtime.webglSupported);
+    if (!webglActive) {
       setUseFallback(true);
     }
 
@@ -195,7 +195,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
     let rimLight: THREE.SpotLight | null = null;
     let specularSweepLight: THREE.PointLight | null = null;
 
-    if (!shouldUseSvgFallback && container) {
+    if (webglActive && container) {
       try {
         const isSw = runtime.isSoftwareGl;
         renderer = new THREE.WebGLRenderer({
@@ -543,61 +543,83 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
 
         rafId = requestAnimationFrame(renderFrame);
       } catch {
+        webglActive = false;
         setUseFallback(true);
       }
     }
 
+    let completed = false;
+    const finishIntro = () => {
+      if (completed || disposed) return;
+      completed = true;
+      onHandoffRef.current?.();
+      onCompleteRef.current();
+    };
+
     // Master GSAP Timeline: Choreographed multi-stage cinematic reveal -> focal pulse -> continuous handoff
     const tl = gsap.timeline({
       defaults: { ease: 'power3.out' },
-      onComplete: () => {
-        onCompleteRef.current();
-      },
+      onComplete: finishIntro,
     });
 
-    if (shouldUseSvgFallback) {
-      gsap.set(fallbackWrapRef.current, { opacity: 1, scale: 1, filter: 'blur(0px)' });
-      gsap.set(fallbackCrestRef.current, { opacity: 0, scale: 0.9, y: 8, filter: 'blur(6px)' });
-      gsap.set(fallbackWordmarkRef.current, { opacity: 0, y: 6, filter: 'blur(4px)' });
-      gsap.set(fallbackHairlineRef.current, { opacity: 0, scaleX: 0 });
-      if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
-        gsap.set(fallbackRingOuterRef.current, { opacity: 0, scale: 0.7 });
-        gsap.set(fallbackRingInnerRef.current, { opacity: 0, scale: 0.6 });
-      }
+    const failsafeTimerId = window.setTimeout(() => {
+      finishIntro();
+    }, 5600);
 
-      tl.to(fallbackCrestRef.current, {
-        opacity: 1,
-        scale: 1,
-        y: 0,
-        filter: 'blur(0px)',
-        duration: 1.0,
-      }, 0.4)
-        .to(fallbackWordmarkRef.current, {
+    if (!webglActive) {
+      if (
+        fallbackWrapRef.current &&
+        fallbackCrestRef.current &&
+        fallbackWordmarkRef.current &&
+        fallbackHairlineRef.current
+      ) {
+        gsap.set(fallbackWrapRef.current, { opacity: 1, scale: 1, filter: 'blur(0px)' });
+        gsap.set(fallbackCrestRef.current, { opacity: 0, scale: 0.9, y: 8, filter: 'blur(6px)' });
+        gsap.set(fallbackWordmarkRef.current, { opacity: 0, y: 6, filter: 'blur(4px)' });
+        gsap.set(fallbackHairlineRef.current, { opacity: 0, scaleX: 0 });
+        if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
+          gsap.set(fallbackRingOuterRef.current, { opacity: 0, scale: 0.7 });
+          gsap.set(fallbackRingInnerRef.current, { opacity: 0, scale: 0.6 });
+        }
+
+        tl.to(fallbackCrestRef.current, {
           opacity: 1,
+          scale: 1,
           y: 0,
           filter: 'blur(0px)',
-          duration: 0.95,
-        }, 0.75)
-        .to(fallbackHairlineRef.current, {
-          opacity: 1,
-          scaleX: 1,
-          duration: 0.8,
-        }, 1.05);
+          duration: 1.0,
+        }, 0.4)
+          .to(fallbackWordmarkRef.current, {
+            opacity: 1,
+            y: 0,
+            filter: 'blur(0px)',
+            duration: 0.95,
+          }, 0.75)
+          .to(fallbackHairlineRef.current, {
+            opacity: 1,
+            scaleX: 1,
+            duration: 0.8,
+          }, 1.05);
 
-      if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
-        tl.to(fallbackRingOuterRef.current, { opacity: 0.6, scale: 1, duration: 1.3 }, 0.35)
-          .to(fallbackRingInnerRef.current, { opacity: 0.4, scale: 1, duration: 1.2 }, 0.5);
+        if (fallbackRingOuterRef.current && fallbackRingInnerRef.current) {
+          tl.to(fallbackRingOuterRef.current, { opacity: 0.6, scale: 1, duration: 1.3 }, 0.35)
+            .to(fallbackRingInnerRef.current, { opacity: 0.4, scale: 1, duration: 1.2 }, 0.5);
+        }
+
+        tl.call(() => onHandoffRef.current?.(), undefined, 2.35)
+          .to(fallbackWrapRef.current, {
+            opacity: 0,
+            scale: 1.08,
+            filter: 'blur(10px)',
+            duration: 0.9,
+            ease: 'power2.inOut',
+          }, 2.35)
+          .to(rootEl, { opacity: 0, duration: 0.85, ease: 'power2.inOut' }, 2.45);
+      } else {
+        tl.to({}, { duration: 1.8 })
+          .call(() => onHandoffRef.current?.())
+          .to(rootEl, { opacity: 0, duration: 0.65, ease: 'power2.inOut' });
       }
-
-      tl.call(() => onHandoffRef.current?.(), undefined, 2.35)
-        .to(fallbackWrapRef.current, {
-          opacity: 0,
-          scale: 1.08,
-          filter: 'blur(10px)',
-          duration: 0.9,
-          ease: 'power2.inOut',
-        }, 2.35)
-        .to(rootEl, { opacity: 0, duration: 0.85, ease: 'power2.inOut' }, 2.45);
     } else {
       // STAGE 1 — Atmospheric Opening: nearly black screen, silver light reflection & metallic particles
       tl.to(introState, { ambient: 1, rays: 0.85, duration: 0.95, ease: 'sine.inOut' }, 0.05)
@@ -661,7 +683,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
       gsap.fromTo(
         skipBtnRef.current,
         { opacity: 0, y: 6 },
-        { opacity: 0.75, y: 0, duration: 0.55, delay: 0.75, ease: 'power2.out' }
+        { opacity: 0.75, y: 0, duration: 0.55, delay: 0.35, ease: 'power2.out' }
       );
     }
 
@@ -683,7 +705,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
         opacity: 0,
         duration: 0.48,
         ease: 'power2.inOut',
-        onComplete: () => onCompleteRef.current(),
+        onComplete: finishIntro,
       });
     };
 
@@ -692,6 +714,7 @@ export function CinematicIntro({ onHandoffStart, onComplete }: CinematicIntroPro
       tl.kill();
       cancelAnimationFrame(rafId);
       clearTimeout(syncTimerId);
+      clearTimeout(failsafeTimerId);
       window.removeEventListener('resize', handleResize);
 
       if (logoTextures) {

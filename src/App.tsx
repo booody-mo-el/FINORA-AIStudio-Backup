@@ -4,6 +4,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Menu, Plus } from 'lucide-react';
 import { api } from './api/client';
 import { CinematicIntro } from './components/CinematicIntro';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LazySculpture } from './components/LazySculpture';
 import { PWAInstallPrompt } from './components/PWAInstallPrompt';
 import { FinoraLogo, SidebarNav } from './components/SidebarNav';
@@ -57,6 +58,9 @@ export default function App() {
   const refreshSummary = useCallback(async () => {
     try {
       const res = await api.getSummary();
+      if (!res?.summary || !res?.settings) {
+        throw new Error('Unexpected API payload from FINORA backend.');
+      }
       setSummary(res.summary);
       setSettings(res.settings);
       setError(null);
@@ -64,7 +68,7 @@ export default function App() {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to connect to FINORA Python backend.'
+          : 'Unable to connect to FINORA backend.'
       );
     } finally {
       setLoading(false);
@@ -102,19 +106,27 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  return (
-    <MotionConfig reducedMotion="user">
-      <PWAInstallPrompt enabled={introComplete} />
+  const handleIntroError = useCallback(() => {
+    setIntroHandoff(true);
+    setIntroComplete(true);
+  }, []);
 
-      {!introComplete && (
-        <CinematicIntro
-          onHandoffStart={() => setIntroHandoff(true)}
-          onComplete={() => {
-            setIntroHandoff(true);
-            setIntroComplete(true);
-          }}
-        />
-      )}
+  return (
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <PWAInstallPrompt enabled={introComplete} />
+
+        {!introComplete && (
+          <ErrorBoundary fallback={null} onError={handleIntroError}>
+            <CinematicIntro
+              onHandoffStart={() => setIntroHandoff(true)}
+              onComplete={() => {
+                setIntroHandoff(true);
+                setIntroComplete(true);
+              }}
+            />
+          </ErrorBoundary>
+        )}
 
       <motion.div
         initial={{ opacity: 0, scale: 0.986, filter: 'blur(4px)' }}
@@ -251,6 +263,7 @@ export default function App() {
           </main>
         </div>
       </motion.div>
-    </MotionConfig>
+      </MotionConfig>
+    </ErrorBoundary>
   );
 }

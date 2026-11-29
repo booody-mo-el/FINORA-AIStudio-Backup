@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finora-shell-v1';
+const CACHE_NAME = 'finora-shell-v2';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/finora-symbol.svg', '/finora-app-icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/'))
+        .catch(async () => (await caches.match('/')) || Response.error())
     );
     return;
   }
