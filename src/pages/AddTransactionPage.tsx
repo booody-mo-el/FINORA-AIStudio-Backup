@@ -17,14 +17,14 @@ import {
 interface AddTransactionPageProps {
   summary: FinancialSummary;
   currencySymbol: string;
-  onDataChanged: () => Promise<void>;
+  onSummaryUpdated: (summary: FinancialSummary) => void;
   onNavigate: (page: PageId) => void;
 }
 
 export function AddTransactionPage({
   summary,
   currencySymbol,
-  onDataChanged,
+  onSummaryUpdated,
   onNavigate,
 }: AddTransactionPageProps) {
   const today = new Date().toISOString().slice(0, 10);
@@ -90,14 +90,16 @@ export function AddTransactionPage({
 
     setSubmitting(true);
     try {
-      await api.createTransaction({
+      const res = await api.createTransaction({
         tx_type: txType,
         amount: numericAmount,
         category,
         description: description.trim(),
         date,
       });
-      await onDataChanged();
+      if (res?.summary) {
+        onSummaryUpdated(res.summary);
+      }
       setAmount('');
       setDescription('');
       setSuccessMsg(
@@ -394,3 +396,5 @@ export function AddTransactionPage({
     </div>
   );
 }
+
+export default AddTransactionPage;

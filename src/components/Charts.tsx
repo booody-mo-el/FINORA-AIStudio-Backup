@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { memo, useId, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Area,
@@ -20,20 +20,7 @@ import {
 import { formatMoney } from '../api/client';
 import { CategoryIcon } from './FinoraIcons';
 import { CATEGORY_COLORS, type CategoryStat, type MonthlyStat } from '../types/finance';
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReduced(mq.matches);
-    const handler = (e: MediaQueryListEvent) => setReduced(e.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-
-  return reduced;
-}
+import { useMotionDisabled } from '../utils/devicePerformance';
 
 function formatAxisMoney(value: number, symbol: string): string {
   const abs = Math.abs(value);
@@ -125,16 +112,19 @@ interface CategoryDonutChartProps {
   currencySymbol: string;
 }
 
-export function CategoryDonutChart({
+export const CategoryDonutChart = memo(function CategoryDonutChart({
   data,
   totalExpenses,
   currencySymbol,
 }: CategoryDonutChartProps) {
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
-  const prefersReduced = usePrefersReducedMotion();
+  const motionDisabled = useMotionDisabled();
 
-  const activeItems = data.filter((item) => item.total > 0);
-  const hoveredItem = activeItems.find((item) => item.category === hoveredCategory) || null;
+  const activeItems = useMemo(() => data.filter((item) => item.total > 0), [data]);
+  const hoveredItem = useMemo(
+    () => activeItems.find((item) => item.category === hoveredCategory) || null,
+    [activeItems, hoveredCategory]
+  );
 
   return (
     <div className="flex flex-col sm:flex-row items-center gap-7">
@@ -155,7 +145,7 @@ export function CategoryDonutChart({
                 stroke="none"
                 startAngle={90}
                 endAngle={-270}
-                isAnimationActive={!prefersReduced}
+                isAnimationActive={!motionDisabled}
                 animationDuration={650}
                 onMouseEnter={(_, idx) => {
                   const target = activeItems[idx];
@@ -247,16 +237,19 @@ export function CategoryDonutChart({
       </div>
     </div>
   );
-}
+});
 
 interface MonthlyBarChartProps {
   data: MonthlyStat[];
   currencySymbol: string;
 }
 
-export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) {
+export const MonthlyBarChart = memo(function MonthlyBarChart({
+  data,
+  currencySymbol,
+}: MonthlyBarChartProps) {
   const uid = useId().replace(/:/g, '');
-  const prefersReduced = usePrefersReducedMotion();
+  const motionDisabled = useMotionDisabled();
   const [showIncome, setShowIncome] = useState(true);
   const [showExpenses, setShowExpenses] = useState(true);
   const [showNet, setShowNet] = useState(true);
@@ -274,7 +267,7 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
 
   return (
     <motion.div
-      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      initial={motionDisabled ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-4"
@@ -379,7 +372,7 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
                 fill={`url(#${incomeGradId})`}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={28}
-                isAnimationActive={!prefersReduced}
+                isAnimationActive={!motionDisabled}
                 animationDuration={600}
               />
             )}
@@ -390,7 +383,7 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
                 fill={`url(#${expenseGradId})`}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={28}
-                isAnimationActive={!prefersReduced}
+                isAnimationActive={!motionDisabled}
                 animationDuration={650}
               />
             )}
@@ -403,7 +396,7 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
                 strokeWidth={2}
                 dot={{ r: 3.5, fill: '#101211', stroke: '#F1F0E8', strokeWidth: 1.75 }}
                 activeDot={{ r: 5, fill: '#B7E36B', stroke: '#101211', strokeWidth: 2 }}
-                isAnimationActive={!prefersReduced}
+                isAnimationActive={!motionDisabled}
                 animationDuration={750}
               />
             )}
@@ -412,16 +405,19 @@ export function MonthlyBarChart({ data, currencySymbol }: MonthlyBarChartProps) 
       </div>
     </motion.div>
   );
-}
+});
 
 interface SpendingTrendChartProps {
   data: MonthlyStat[];
   currencySymbol: string;
 }
 
-export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartProps) {
+export const SpendingTrendChart = memo(function SpendingTrendChart({
+  data,
+  currencySymbol,
+}: SpendingTrendChartProps) {
   const uid = useId().replace(/:/g, '');
-  const prefersReduced = usePrefersReducedMotion();
+  const motionDisabled = useMotionDisabled();
 
   if (data.length === 0) {
     return (
@@ -436,7 +432,7 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
 
   return (
     <motion.div
-      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      initial={motionDisabled ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-4"
@@ -499,7 +495,7 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
               fill={`url(#${incAreaId})`}
               dot={{ r: 3, fill: '#101211', stroke: '#B7E36B', strokeWidth: 1.5 }}
               activeDot={{ r: 5, fill: '#B7E36B', stroke: '#101211', strokeWidth: 2 }}
-              isAnimationActive={!prefersReduced}
+              isAnimationActive={!motionDisabled}
               animationDuration={650}
             />
             <Area
@@ -511,7 +507,7 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
               fill={`url(#${expAreaId})`}
               dot={{ r: 3, fill: '#101211', stroke: '#E07A5F', strokeWidth: 1.5 }}
               activeDot={{ r: 5, fill: '#E07A5F', stroke: '#101211', strokeWidth: 2 }}
-              isAnimationActive={!prefersReduced}
+              isAnimationActive={!motionDisabled}
               animationDuration={700}
             />
           </AreaChart>
@@ -519,7 +515,7 @@ export function SpendingTrendChart({ data, currencySymbol }: SpendingTrendChartP
       </div>
     </motion.div>
   );
-}
+});
 
 interface CategoryComparisonChartProps {
   data: CategoryStat[];
@@ -556,10 +552,13 @@ function CategoryBarTooltip({ active, payload, currencySymbol }: CategoryTooltip
   );
 }
 
-export function CategoryComparisonChart({ data, currencySymbol }: CategoryComparisonChartProps) {
-  const prefersReduced = usePrefersReducedMotion();
-  const sorted = [...data].sort((a, b) => b.total - a.total);
-  const hasSpend = sorted.some((item) => item.total > 0);
+export const CategoryComparisonChart = memo(function CategoryComparisonChart({
+  data,
+  currencySymbol,
+}: CategoryComparisonChartProps) {
+  const motionDisabled = useMotionDisabled();
+  const sorted = useMemo(() => [...data].sort((a, b) => b.total - a.total), [data]);
+  const hasSpend = useMemo(() => sorted.some((item) => item.total > 0), [sorted]);
 
   if (!hasSpend) {
     return (
@@ -571,7 +570,7 @@ export function CategoryComparisonChart({ data, currencySymbol }: CategoryCompar
 
   return (
     <motion.div
-      initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+      initial={motionDisabled ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="h-60 w-full"
@@ -607,7 +606,7 @@ export function CategoryComparisonChart({ data, currencySymbol }: CategoryCompar
             dataKey="total"
             radius={[0, 5, 5, 0]}
             maxBarSize={20}
-            isAnimationActive={!prefersReduced}
+            isAnimationActive={!motionDisabled}
             animationDuration={650}
           >
             {sorted.map((entry) => (
@@ -618,7 +617,7 @@ export function CategoryComparisonChart({ data, currencySymbol }: CategoryCompar
       </ResponsiveContainer>
     </motion.div>
   );
-}
+});
 
 interface BudgetBalanceVisualProps {
   totalIncome: number;
@@ -631,7 +630,7 @@ interface BudgetBalanceVisualProps {
   currencySymbol: string;
 }
 
-export function BudgetBalanceVisual({
+export const BudgetBalanceVisual = memo(function BudgetBalanceVisual({
   totalIncome,
   totalExpenses,
   remainingBalance,
@@ -641,7 +640,7 @@ export function BudgetBalanceVisual({
   isOverBudget,
   currencySymbol,
 }: BudgetBalanceVisualProps) {
-  const prefersReduced = usePrefersReducedMotion();
+  const motionDisabled = useMotionDisabled();
   const clampedBudgetPct = Math.min(Math.max(budgetUsagePercent, 0), 100);
 
   // Allocation of income into expenses vs available balance
@@ -675,7 +674,7 @@ export function BudgetBalanceVisual({
 
         <div className="relative h-3 w-full rounded-full bg-[#101211] border border-[#303631] overflow-hidden">
           <motion.div
-            initial={prefersReduced ? false : { scaleX: 0 }}
+            initial={motionDisabled ? false : { scaleX: 0 }}
             animate={{ scaleX: clampedBudgetPct / 100 }}
             transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
             style={{ transformOrigin: 'left' }}
@@ -719,7 +718,7 @@ export function BudgetBalanceVisual({
 
         <div className="h-3 w-full rounded-full bg-[#101211] border border-[#303631] overflow-hidden flex">
           <motion.div
-            initial={prefersReduced ? false : { width: 0 }}
+            initial={motionDisabled ? false : { width: 0 }}
             animate={{ width: `${expenseShareOfBase}%` }}
             transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
             className={`h-full ${
@@ -729,7 +728,7 @@ export function BudgetBalanceVisual({
           />
           {remainingBalance > 0 && (
             <motion.div
-              initial={prefersReduced ? false : { width: 0 }}
+              initial={motionDisabled ? false : { width: 0 }}
               animate={{ width: `${Math.max(0, 100 - expenseShareOfBase)}%` }}
               transition={{ duration: 0.75, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
               className="h-full bg-[#B7E36B]"
@@ -759,4 +758,4 @@ export function BudgetBalanceVisual({
       </div>
     </div>
   );
-}
+});

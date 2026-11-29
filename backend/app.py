@@ -31,6 +31,8 @@ ALLOWED_CURRENCIES = {
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 
@@ -144,6 +146,13 @@ def init_db():
             value TEXT NOT NULL
         )
         """
+    )
+
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_transactions_date_id ON transactions(date DESC, id DESC)"
+    )
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_transactions_type_category ON transactions(tx_type, category)"
     )
 
     cursor.execute("SELECT value FROM settings WHERE key = ?", ("initialized",))

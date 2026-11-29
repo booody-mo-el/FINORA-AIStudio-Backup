@@ -1,23 +1,130 @@
 import * as THREE from 'three';
 
+export type IntroQualityTier = 'high' | 'medium' | 'low';
+
+export interface IntroQualityPreset {
+  tier: IntroQualityTier;
+  maxPixelRatio: number;
+  antialias: boolean;
+  targetFps: number;
+  wordmarkWidth: number;
+  wordmarkHeight: number;
+  maxAnisotropy: number;
+  chromeTubularSegments: number;
+  obsidianTubularSegments: number;
+  filamentTubularSegments: number;
+  ribbonRadialSegments: number;
+  filamentRadialSegments: number;
+  monogramTubularSegments: number;
+  monogramRadialSegments: number;
+  ridgeRadialSegments: number;
+  particleCount: number;
+  maxParticleSize: number;
+  usePhysicalMaterials: boolean;
+  useSecondaryPhysicalMaterials: boolean;
+  lightCount: 3 | 4 | 5;
+  shaderPrecision: 'highp' | 'mediump';
+  backdropRayDetail: 'full' | 'shared' | 'analytic';
+}
+
+export const INTRO_QUALITY_PRESETS: Record<IntroQualityTier, IntroQualityPreset> = {
+  high: {
+    tier: 'high',
+    maxPixelRatio: 1.75,
+    antialias: true,
+    targetFps: 60,
+    wordmarkWidth: 1024,
+    wordmarkHeight: 204,
+    maxAnisotropy: 8,
+    chromeTubularSegments: 128,
+    obsidianTubularSegments: 112,
+    filamentTubularSegments: 96,
+    ribbonRadialSegments: 12,
+    filamentRadialSegments: 8,
+    monogramTubularSegments: 96,
+    monogramRadialSegments: 12,
+    ridgeRadialSegments: 8,
+    particleCount: 135,
+    maxParticleSize: 64,
+    usePhysicalMaterials: true,
+    useSecondaryPhysicalMaterials: false,
+    lightCount: 5,
+    shaderPrecision: 'highp',
+    backdropRayDetail: 'full',
+  },
+  medium: {
+    tier: 'medium',
+    maxPixelRatio: 1.35,
+    antialias: true,
+    targetFps: 60,
+    wordmarkWidth: 768,
+    wordmarkHeight: 154,
+    maxAnisotropy: 4,
+    chromeTubularSegments: 88,
+    obsidianTubularSegments: 80,
+    filamentTubularSegments: 72,
+    ribbonRadialSegments: 10,
+    filamentRadialSegments: 7,
+    monogramTubularSegments: 68,
+    monogramRadialSegments: 10,
+    ridgeRadialSegments: 7,
+    particleCount: 84,
+    maxParticleSize: 48,
+    usePhysicalMaterials: false,
+    useSecondaryPhysicalMaterials: false,
+    lightCount: 4,
+    shaderPrecision: 'mediump',
+    backdropRayDetail: 'shared',
+  },
+  low: {
+    tier: 'low',
+    maxPixelRatio: 1.0,
+    antialias: false,
+    targetFps: 30,
+    wordmarkWidth: 512,
+    wordmarkHeight: 102,
+    maxAnisotropy: 1,
+    chromeTubularSegments: 60,
+    obsidianTubularSegments: 56,
+    filamentTubularSegments: 48,
+    ribbonRadialSegments: 8,
+    filamentRadialSegments: 6,
+    monogramTubularSegments: 44,
+    monogramRadialSegments: 8,
+    ridgeRadialSegments: 6,
+    particleCount: 44,
+    maxParticleSize: 34,
+    usePhysicalMaterials: false,
+    useSecondaryPhysicalMaterials: false,
+    lightCount: 3,
+    shaderPrecision: 'mediump',
+    backdropRayDetail: 'analytic',
+  },
+};
+
 export interface LogoTextures {
   wordmarkTex: THREE.CanvasTexture;
 }
 
-export function createLogoTextures(maxAnisotropy = 4): LogoTextures {
-  // Custom Geometric FINORA Wordmark Texture (1024x204, aligned with finora-logo-full.svg)
+export function createLogoTextures(
+  maxAnisotropy = 4,
+  width = 1024,
+  height = 204
+): LogoTextures {
+  // Custom Geometric FINORA Wordmark Texture aligned with finora-logo-full.svg
   const wordmarkCanvas = document.createElement('canvas');
-  wordmarkCanvas.width = 1024;
-  wordmarkCanvas.height = 204;
+  wordmarkCanvas.width = width;
+  wordmarkCanvas.height = height;
   const wCtx = wordmarkCanvas.getContext('2d');
   if (!wCtx) {
     throw new Error('Unable to acquire 2D canvas context for wordmark texture.');
   }
   wCtx.save();
 
-  const wmScale = 5.4;
+  const scaleFactor = width / 1024;
+  const wmScale = 5.4 * scaleFactor;
   // Center glyph bounds (x: 78..244.5 => center 161.25, y: 23.6..48.4 => center 36)
-  wCtx.translate(512 - 161.25 * wmScale, 102 - 36.0 * wmScale);
+  wCtx.translate(width * 0.5 - 161.25 * wmScale, height * 0.5 - 36.0 * wmScale);
   wCtx.scale(wmScale, wmScale);
 
   const wmGrad = wCtx.createLinearGradient(78, 24, 245, 48);
@@ -65,6 +172,60 @@ export function createLogoTextures(maxAnisotropy = 4): LogoTextures {
   return { wordmarkTex };
 }
 
+/**
+ * Generates a lightweight studio reflection environment for PMREM without
+ * instantiating the heavy RoomEnvironment box mesh hierarchy.
+ */
+export function createStudioEnvironmentTarget(
+  renderer: THREE.WebGLRenderer
+): THREE.WebGLRenderTarget {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color('#090B0A');
+
+  const panelGeo = new THREE.PlaneGeometry(1, 1);
+  const createdMaterials: THREE.Material[] = [];
+
+  const addPanel = (
+    color: string,
+    intensity: number,
+    pos: [number, number, number],
+    rot: [number, number, number],
+    scale: [number, number]
+  ) => {
+    const col = new THREE.Color(color).multiplyScalar(intensity);
+    const mat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+    createdMaterials.push(mat);
+    const mesh = new THREE.Mesh(panelGeo, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.rotation.set(rot[0], rot[1], rot[2]);
+    mesh.scale.set(scale[0], scale[1], 1);
+    envScene.add(mesh);
+  };
+
+  // Overhead cool-silver softbox
+  addPanel('#F7F6F0', 3.4, [0, 7.5, 1.5], [Math.PI / 2, 0, 0], [11, 6]);
+  // High-contrast left key strip for liquid chrome specular bands
+  addPanel('#ECEDE8', 2.8, [-6.5, 2.2, 4.0], [0, Math.PI / 2.6, 0], [5.5, 8.5]);
+  // Warm-neutral right grazing card
+  addPanel('#C8CCC3', 1.65, [6.8, 0.8, 3.2], [0, -Math.PI / 2.4, 0], [4.5, 7.5]);
+  // Restrained FINORA lime back-edge accent bounce
+  addPanel('#B7E36B', 1.25, [-3.6, -2.4, -5.5], [0, 0.4, 0], [6.5, 3.5]);
+  // Subtle lower horizon bounce so dark titanium undersides retain form
+  addPanel('#2B312D', 0.9, [0, -6.5, 1.0], [-Math.PI / 2, 0, 0], [12, 10]);
+
+  const target = pmrem.fromScene(envScene, 0.04);
+
+  panelGeo.dispose();
+  for (const m of createdMaterials) {
+    m.dispose();
+  }
+  envScene.clear();
+  pmrem.dispose();
+
+  return target;
+}
+
 export interface IntroRibbonOptions {
   points: THREE.Vector3[];
   closed: boolean;
@@ -78,6 +239,13 @@ export interface IntroRibbonOptions {
   twistOffset: number;
   taperEnds?: boolean;
 }
+
+const _ribbonQ = new THREE.Quaternion();
+const _ribbonCross = new THREE.Vector3();
+const _ribbonLocalPos = new THREE.Vector3();
+const _ribbonWorldPos = new THREE.Vector3();
+const _ribbonRefY = new THREE.Vector3(0, 1, 0);
+const _ribbonRefX = new THREE.Vector3(1, 0, 0);
 
 /**
  * Generates seamless variable-width twisted liquid chrome ribbon geometry
@@ -102,38 +270,37 @@ export function createIntroRibbonGeometry(opts: IntroRibbonOptions): THREE.Buffe
   const ringCount = tubularSegments + 1;
   const vertPerRing = radialSegments + 1;
 
-  const centers: THREE.Vector3[] = [];
-  const tangents: THREE.Vector3[] = [];
+  const centers = new Array<THREE.Vector3>(ringCount);
+  const tangents = new Array<THREE.Vector3>(ringCount);
   for (let i = 0; i < ringCount; i++) {
     const u = i / tubularSegments;
-    centers.push(curve.getPointAt(u));
-    tangents.push(curve.getTangentAt(u).normalize());
+    centers[i] = curve.getPointAt(u);
+    tangents[i] = curve.getTangentAt(u).normalize();
   }
 
-  const normals: THREE.Vector3[] = [];
-  const binormals: THREE.Vector3[] = [];
+  const normals = new Array<THREE.Vector3>(ringCount);
+  const binormals = new Array<THREE.Vector3>(ringCount);
 
   const t0 = tangents[0];
-  const refUp = Math.abs(t0.y) < 0.88 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const refUp = Math.abs(t0.y) < 0.88 ? _ribbonRefY : _ribbonRefX;
   const n0 = new THREE.Vector3().crossVectors(refUp, t0).normalize();
   const b0 = new THREE.Vector3().crossVectors(t0, n0).normalize();
-  normals.push(n0);
-  binormals.push(b0);
+  normals[0] = n0;
+  binormals[0] = b0;
 
-  const q = new THREE.Quaternion();
   for (let i = 1; i < ringCount; i++) {
-    q.setFromUnitVectors(tangents[i - 1], tangents[i]);
-    const n = normals[i - 1].clone().applyQuaternion(q).normalize();
+    _ribbonQ.setFromUnitVectors(tangents[i - 1], tangents[i]);
+    const n = normals[i - 1].clone().applyQuaternion(_ribbonQ).normalize();
     const b = new THREE.Vector3().crossVectors(tangents[i], n).normalize();
-    normals.push(n);
-    binormals.push(b);
+    normals[i] = n;
+    binormals[i] = b;
   }
 
   if (closed) {
     const lastN = normals[ringCount - 1];
     const startN = normals[0];
     const cosA = THREE.MathUtils.clamp(lastN.dot(startN), -1, 1);
-    const sinA = new THREE.Vector3().crossVectors(lastN, startN).dot(tangents[0]);
+    const sinA = _ribbonCross.crossVectors(lastN, startN).dot(tangents[0]);
     const angleDiff = Math.atan2(sinA, cosA);
 
     for (let i = 0; i < ringCount; i++) {
@@ -141,19 +308,28 @@ export function createIntroRibbonGeometry(opts: IntroRibbonOptions): THREE.Buffe
       const corr = angleDiff * u;
       const c = Math.cos(corr);
       const s = Math.sin(corr);
-      const corrN = normals[i].clone().multiplyScalar(c).addScaledVector(binormals[i], s).normalize();
-      const corrB = new THREE.Vector3().crossVectors(tangents[i], corrN).normalize();
-      normals[i] = corrN;
-      binormals[i] = corrB;
+      normals[i].multiplyScalar(c).addScaledVector(binormals[i], s).normalize();
+      binormals[i].crossVectors(tangents[i], normals[i]).normalize();
     }
   }
 
-  const positions = new Float32Array(ringCount * vertPerRing * 3);
-  const uvs = new Float32Array(ringCount * vertPerRing * 2);
-  const indices: number[] = [];
+  const vertCount = ringCount * vertPerRing;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indexCount = tubularSegments * radialSegments * 6;
+  const indices =
+    vertCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
 
-  const localPos = new THREE.Vector3();
-  const worldPos = new THREE.Vector3();
+  const cosTheta = new Float32Array(vertPerRing);
+  const sinTheta = new Float32Array(vertPerRing);
+  const vCoords = new Float32Array(vertPerRing);
+  for (let j = 0; j < vertPerRing; j++) {
+    const v = j / radialSegments;
+    const theta = v * Math.PI * 2;
+    vCoords[j] = v;
+    cosTheta[j] = Math.cos(theta);
+    sinTheta[j] = Math.sin(theta);
+  }
 
   for (let i = 0; i < ringCount; i++) {
     const u = i / tubularSegments;
@@ -169,12 +345,11 @@ export function createIntroRibbonGeometry(opts: IntroRibbonOptions): THREE.Buffe
     const twist = u * Math.PI * 2 * twistTurns + twistOffset;
     const ct = Math.cos(twist);
     const st = Math.sin(twist);
+    const uCoord = u * 4;
 
     for (let j = 0; j < vertPerRing; j++) {
-      const v = j / radialSegments;
-      const theta = v * Math.PI * 2;
-      const cosT = Math.cos(theta);
-      const sinT = Math.sin(theta);
+      const cosT = cosTheta[j];
+      const sinT = sinTheta[j];
 
       const lx = w * cosT;
       const ly = th * sinT * (1.0 - 0.24 * cosT * cosT);
@@ -182,33 +357,38 @@ export function createIntroRibbonGeometry(opts: IntroRibbonOptions): THREE.Buffe
       const rx = lx * ct - ly * st;
       const ry = lx * st + ly * ct;
 
-      localPos.copy(n).multiplyScalar(rx).addScaledVector(b, ry);
-      worldPos.copy(center).add(localPos);
+      _ribbonLocalPos.copy(n).multiplyScalar(rx).addScaledVector(b, ry);
+      _ribbonWorldPos.copy(center).add(_ribbonLocalPos);
 
       const idx = i * vertPerRing + j;
-      positions[idx * 3] = worldPos.x;
-      positions[idx * 3 + 1] = worldPos.y;
-      positions[idx * 3 + 2] = worldPos.z;
-      uvs[idx * 2] = u * 4;
-      uvs[idx * 2 + 1] = v;
+      positions[idx * 3] = _ribbonWorldPos.x;
+      positions[idx * 3 + 1] = _ribbonWorldPos.y;
+      positions[idx * 3 + 2] = _ribbonWorldPos.z;
+      uvs[idx * 2] = uCoord;
+      uvs[idx * 2 + 1] = vCoords[j];
     }
   }
 
+  let ptr = 0;
   for (let i = 0; i < tubularSegments; i++) {
     for (let j = 0; j < radialSegments; j++) {
       const a = i * vertPerRing + j;
       const b = (i + 1) * vertPerRing + j;
       const c = (i + 1) * vertPerRing + (j + 1);
       const d = i * vertPerRing + (j + 1);
-      indices.push(a, b, d);
-      indices.push(b, c, d);
+      indices[ptr++] = a;
+      indices[ptr++] = b;
+      indices[ptr++] = d;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
@@ -245,11 +425,12 @@ function svgTo3D(x: number, y: number, z = 0): THREE.Vector3 {
  * 3. Interlocking kinetic growth wing (#E2E4DE)
  * 4. Restrained luminous #B7E36B precision ridge
  */
-export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBundle {
+export function createFinora3DMonogram(preset: IntroQualityPreset): Finora3DMonogramBundle {
   const group = new THREE.Group();
 
-  const segT = isSoftwareGl ? 64 : 128;
-  const segR = isSoftwareGl ? 10 : 16;
+  const segT = preset.monogramTubularSegments;
+  const segR = preset.monogramRadialSegments;
+  const ridgeSegR = preset.ridgeRadialSegments;
 
   // 1. Counter-folded dark titanium spine (15..22, y: 53.5 -> 30.8)
   const spinePts = [
@@ -271,17 +452,27 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     twistOffset: 0.15,
     taperEnds: false,
   });
-  const spineMat = new THREE.MeshPhysicalMaterial({
-    color: '#252B28',
-    metalness: 0.94,
-    roughness: 0.24,
-    anisotropy: 0.72,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.55,
-    transparent: true,
-    opacity: 0,
-  });
+
+  const spineMat = preset.useSecondaryPhysicalMaterials
+    ? new THREE.MeshPhysicalMaterial({
+        color: '#252B28',
+        metalness: 0.94,
+        roughness: 0.24,
+        clearcoat: 0.6,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.55,
+        transparent: true,
+        opacity: 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: '#252B28',
+        metalness: 0.94,
+        roughness: 0.2,
+        envMapIntensity: 1.75,
+        transparent: true,
+        opacity: 0,
+      });
+
   const spineMesh = new THREE.Mesh(spineGeo, spineMat);
   spineMesh.renderOrder = 4;
   group.add(spineMesh);
@@ -309,20 +500,33 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     twistOffset: 0.1,
     taperEnds: false,
   });
-  const crestMat = new THREE.MeshPhysicalMaterial({
-    color: '#E2E4DE',
-    metalness: 0.98,
-    roughness: 0.09,
-    anisotropy: 0.84,
-    anisotropyRotation: 0.35,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    emissive: '#D7DAD5',
-    emissiveIntensity: 0,
-    envMapIntensity: 1.85,
-    transparent: true,
-    opacity: 0,
-  });
+
+  const crestMat = preset.usePhysicalMaterials
+    ? new THREE.MeshPhysicalMaterial({
+        color: '#E2E4DE',
+        metalness: 0.98,
+        roughness: 0.09,
+        anisotropy: 0.78,
+        anisotropyRotation: 0.35,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.05,
+        emissive: '#D7DAD5',
+        emissiveIntensity: 0,
+        envMapIntensity: 1.85,
+        transparent: true,
+        opacity: 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: '#E2E4DE',
+        metalness: 0.98,
+        roughness: 0.08,
+        emissive: '#D7DAD5',
+        emissiveIntensity: 0,
+        envMapIntensity: 2.05,
+        transparent: true,
+        opacity: 0,
+      });
+
   const crestMesh = new THREE.Mesh(crestGeo, crestMat);
   crestMesh.renderOrder = 5;
   group.add(crestMesh);
@@ -348,19 +552,31 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     twistOffset: 0.2,
     taperEnds: false,
   });
-  const wingMat = new THREE.MeshPhysicalMaterial({
-    color: '#D7DAD5',
-    metalness: 0.97,
-    roughness: 0.11,
-    anisotropy: 0.82,
-    clearcoat: 0.95,
-    clearcoatRoughness: 0.06,
-    emissive: '#F1F0E8',
-    emissiveIntensity: 0,
-    envMapIntensity: 1.75,
-    transparent: true,
-    opacity: 0,
-  });
+
+  const wingMat = preset.usePhysicalMaterials
+    ? new THREE.MeshPhysicalMaterial({
+        color: '#D7DAD5',
+        metalness: 0.97,
+        roughness: 0.11,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.06,
+        emissive: '#F1F0E8',
+        emissiveIntensity: 0,
+        envMapIntensity: 1.75,
+        transparent: true,
+        opacity: 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        color: '#D7DAD5',
+        metalness: 0.97,
+        roughness: 0.1,
+        emissive: '#F1F0E8',
+        emissiveIntensity: 0,
+        envMapIntensity: 1.95,
+        transparent: true,
+        opacity: 0,
+      });
+
   const wingMesh = new THREE.Mesh(wingGeo, wingMat);
   wingMesh.renderOrder = 6;
   group.add(wingMesh);
@@ -377,7 +593,7 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     points: ridgePts,
     closed: false,
     tubularSegments: segT,
-    radialSegments: 10,
+    radialSegments: ridgeSegR,
     width: 0.025,
     thickness: 0.016,
     widthVariation: 0.12,
@@ -401,21 +617,39 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
   group.add(ridgeMesh);
 
   const spineIdxPerRing = segR * 6;
-  const ridgeIdxPerRing = 10 * 6;
+  const ridgeIdxPerRing = ridgeSegR * 6;
+
+  // Cache previous draw-range counts and wing Z offset to skip redundant GPU state updates
+  let lastSpineRings = -1;
+  let lastCrestRings = -1;
+  let lastWingRings = -1;
+  let lastRidgeRings = -1;
+  let lastWingZ = Number.NaN;
 
   const update = (s: Finora3DMonogramUpdateState) => {
     const masterFade = 1 - THREE.MathUtils.smoothstep(s.dissolve, 0.16, 0.92);
 
-    // Progressive curve-following assembly via clean ring-aligned drawRange
     const spineRings = Math.max(2, Math.floor(THREE.MathUtils.clamp(s.spineForm, 0, 1) * segT));
     const crestRings = Math.max(2, Math.floor(THREE.MathUtils.clamp(s.crestForm, 0, 1) * segT));
     const wingRings = Math.max(2, Math.floor(THREE.MathUtils.clamp(s.wingForm, 0, 1) * segT));
     const ridgeRings = Math.max(2, Math.floor(THREE.MathUtils.clamp(s.ridgeReveal, 0, 1) * segT));
 
-    spineGeo.setDrawRange(0, spineRings * spineIdxPerRing);
-    crestGeo.setDrawRange(0, crestRings * spineIdxPerRing);
-    wingGeo.setDrawRange(0, wingRings * spineIdxPerRing);
-    ridgeGeo.setDrawRange(0, ridgeRings * ridgeIdxPerRing);
+    if (spineRings !== lastSpineRings) {
+      lastSpineRings = spineRings;
+      spineGeo.setDrawRange(0, spineRings * spineIdxPerRing);
+    }
+    if (crestRings !== lastCrestRings) {
+      lastCrestRings = crestRings;
+      crestGeo.setDrawRange(0, crestRings * spineIdxPerRing);
+    }
+    if (wingRings !== lastWingRings) {
+      lastWingRings = wingRings;
+      wingGeo.setDrawRange(0, wingRings * spineIdxPerRing);
+    }
+    if (ridgeRings !== lastRidgeRings) {
+      lastRidgeRings = ridgeRings;
+      ridgeGeo.setDrawRange(0, ridgeRings * ridgeIdxPerRing);
+    }
 
     spineMat.opacity = THREE.MathUtils.smoothstep(s.spineForm, 0.02, 0.25) * masterFade;
     crestMat.opacity = THREE.MathUtils.smoothstep(s.crestForm, 0.02, 0.22) * masterFade;
@@ -423,8 +657,10 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     ridgeMat.opacity = THREE.MathUtils.smoothstep(s.ridgeReveal, 0.04, 0.35) * masterFade;
 
     // Silver sweep catchlight + restrained #B7E36B reflection pulse
-    const silverGlow = Math.exp(-Math.pow((s.silverSweep - 0.35) * 2.1, 2)) * 0.22;
-    const limeCatch = Math.exp(-Math.pow((s.limeSweep - 0.42) * 2.5, 2));
+    const sv = (s.silverSweep - 0.35) * 2.1;
+    const lv = (s.limeSweep - 0.42) * 2.5;
+    const silverGlow = Math.exp(-(sv * sv)) * 0.22;
+    const limeCatch = Math.exp(-(lv * lv));
     const pulseWave = Math.sin(s.pulse * Math.PI);
 
     crestMat.emissiveIntensity = silverGlow * 0.7 + pulseWave * 0.12;
@@ -437,8 +673,12 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
     group.rotation.x = Math.cos(s.time * 0.75) * 0.022 + settle * 0.14;
 
     const wingSettle = 1 - THREE.MathUtils.smoothstep(s.wingForm, 0.0, 1.0);
-    wingMesh.position.z = wingSettle * 0.16;
-    ridgeMesh.position.z = wingSettle * 0.16;
+    const wingZ = wingSettle * 0.16;
+    if (Math.abs(wingZ - lastWingZ) > 1e-4) {
+      lastWingZ = wingZ;
+      wingMesh.position.z = wingZ;
+      ridgeMesh.position.z = wingZ;
+    }
   };
 
   return {
@@ -449,7 +689,10 @@ export function createFinora3DMonogram(isSoftwareGl = false): Finora3DMonogramBu
   };
 }
 
-export function createWordmarkShaderMaterial(textures: LogoTextures): THREE.ShaderMaterial {
+export function createWordmarkShaderMaterial(
+  textures: LogoTextures,
+  precision: 'highp' | 'mediump' = 'highp'
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthTest: false,
@@ -470,7 +713,7 @@ export function createWordmarkShaderMaterial(textures: LogoTextures): THREE.Shad
       }
     `,
     fragmentShader: `
-      precision highp float;
+      precision ${precision} float;
       varying vec2 vUv;
 
       uniform float uWordmarkReveal;
@@ -497,8 +740,10 @@ export function createWordmarkShaderMaterial(textures: LogoTextures): THREE.Shad
 
         // Clean silver light sweep across FINORA letterforms
         float sweepX = (vUv.x - 0.5) * 1.15;
-        float silverBand = exp(-pow((sweepX - uMetallicSweep) * 4.8, 2.0));
-        float limeGlint = exp(-pow((sweepX - (uLimeSweep - 0.42)) * 5.2, 2.0));
+        float sDiff = (sweepX - uMetallicSweep) * 4.8;
+        float lDiff = (sweepX - (uLimeSweep - 0.42)) * 5.2;
+        float silverBand = exp(-(sDiff * sDiff));
+        float limeGlint = exp(-(lDiff * lDiff));
         float pulseBoost = sin(uPulse * 3.14159) * 0.22;
 
         vec3 letterColor = wmSample.rgb
@@ -525,7 +770,66 @@ export function createWordmarkShaderMaterial(textures: LogoTextures): THREE.Shad
   });
 }
 
-export function createBackdropShaderMaterial(width: number, height: number): THREE.ShaderMaterial {
+export function createBackdropShaderMaterial(
+  width: number,
+  height: number,
+  precision: 'highp' | 'mediump' = 'highp',
+  rayDetail: 'full' | 'shared' | 'analytic' = 'full'
+): THREE.ShaderMaterial {
+  const noiseHelpers =
+    rayDetail === 'analytic'
+      ? ''
+      : `
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      `;
+
+  const rayBlock =
+    rayDetail === 'full'
+      ? `
+        float raySpin = angle + uTime * 0.07;
+        float n1 = noise(vec2(angle * 2.0, uTime * 0.18));
+        float n2 = noise(vec2(angle * 3.0, -uTime * 0.12));
+        float r1 = max(0.0, sin(raySpin * 5.0 + n1 * 1.4));
+        float r2 = max(0.0, cos(raySpin * 8.0 - 0.8 + n2 * 1.1));
+        float r2Sq = r2 * r2;
+        float rayPattern1 = r1 * r1 * r1;
+        float rayPattern2 = r2Sq * r2Sq;
+        `
+      : rayDetail === 'shared'
+      ? `
+        float raySpin = angle + uTime * 0.07;
+        float nShared = noise(vec2(angle * 2.0, uTime * 0.16));
+        float r1 = max(0.0, sin(raySpin * 5.0 + nShared * 1.35));
+        float r2 = max(0.0, cos(raySpin * 8.0 - 0.8 + nShared * 0.95));
+        float r2Sq = r2 * r2;
+        float rayPattern1 = r1 * r1 * r1;
+        float rayPattern2 = r2Sq * r2Sq;
+        `
+      : `
+        float raySpin = angle + uTime * 0.07;
+        float shimmer = 0.55 * sin(angle * 3.0 + uTime * 0.45);
+        float r1 = max(0.0, sin(raySpin * 5.0 + shimmer));
+        float r2 = max(0.0, cos(raySpin * 8.0 - 0.8 - shimmer * 0.7));
+        float r2Sq = r2 * r2;
+        float rayPattern1 = r1 * r1 * r1;
+        float rayPattern2 = r2Sq * r2Sq;
+        `;
+
   return new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
@@ -548,7 +852,7 @@ export function createBackdropShaderMaterial(width: number, height: number): THR
       }
     `,
     fragmentShader: `
-      precision highp float;
+      precision ${precision} float;
       varying vec2 vUv;
 
       uniform float uTime;
@@ -561,22 +865,7 @@ export function createBackdropShaderMaterial(width: number, height: number): THR
       uniform vec2 uCamOffset;
       uniform vec2 uResolution;
 
-      float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
-      }
-
-      float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
+      ${noiseHelpers}
 
       void main() {
         vec2 aspect = vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
@@ -605,16 +894,15 @@ export function createBackdropShaderMaterial(width: number, height: number): THR
         float atmosphericHaze = exp(-r * 2.2) * (0.12 * uAmbient + 0.08 * uRays);
 
         // Volumetric crepuscular light rays radiating behind the lens core
-        float raySpin = angle + uTime * 0.07;
-        float rayPattern1 = pow(max(0.0, sin(raySpin * 5.0 + noise(vec2(angle * 2.0, uTime * 0.18)) * 1.4)), 3.0);
-        float rayPattern2 = pow(max(0.0, cos(raySpin * 8.0 - 0.8 + noise(vec2(angle * 3.0, -uTime * 0.12)) * 1.1)), 4.0);
+        ${rayBlock}
         float rayMask = smoothstep(0.05, 0.24, r) * exp(-r * 1.55);
         float volumetricRays = (rayPattern1 * 0.62 + rayPattern2 * 0.38) * rayMask * uRays;
 
-        // Gravitational lens light bending & Einstein rings
+        // Gravitational lens light bending & Einstein rings (reuse r instead of extra normalize sqrt)
         float baseRadius = mix(0.13, 0.255, uLens) + uExpand * 0.72;
         float warpStrength = 0.036 * uLens * (1.0 - uExpand * 0.85);
-        vec2 lensedP = lp - normalize(lp + 1e-4) * (warpStrength / (r + 0.12));
+        vec2 lpDir = lp / max(r, 1e-4);
+        vec2 lensedP = lp - lpDir * (warpStrength / (r + 0.12));
         float lensedR = length(lensedP);
 
         float ringDist = abs(r - baseRadius);
@@ -663,7 +951,9 @@ export interface ParticleFieldBundle {
 
 export function createMetallicParticleField(
   count: number,
-  pixelRatio: number
+  pixelRatio: number,
+  maxPointSize = 64,
+  precision: 'highp' | 'mediump' = 'highp'
 ): ParticleFieldBundle {
   const geometry = new THREE.BufferGeometry();
   const positions = new Float32Array(count * 3);
@@ -684,7 +974,7 @@ export function createMetallicParticleField(
     positions[i * 3 + 2] = z;
 
     phases[i] = Math.random() * Math.PI * 2;
-    sizes[i] = 10 + Math.random() * 22;
+    sizes[i] = 10 + Math.random() * 20;
     tints[i] = Math.random();
   }
 
@@ -700,6 +990,7 @@ export function createMetallicParticleField(
     uniforms: {
       uTime: { value: 0 },
       uPixelRatio: { value: pixelRatio },
+      uMaxPointSize: { value: maxPointSize * pixelRatio },
       uOpacity: { value: 0 },
       uPulse: { value: 0 },
       uFocusZ: { value: 0.35 },
@@ -711,6 +1002,7 @@ export function createMetallicParticleField(
 
       uniform float uTime;
       uniform float uPixelRatio;
+      uniform float uMaxPointSize;
       uniform float uFocusZ;
 
       varying float vBlur;
@@ -735,12 +1027,13 @@ export function createMetallicParticleField(
 
         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
         float perspectiveScale = 5.5 / max(-mvPosition.z, 1.2);
-        gl_PointSize = aSize * (1.0 + dofDist * 1.45) * perspectiveScale * uPixelRatio;
+        float rawSize = aSize * (1.0 + dofDist * 1.4) * perspectiveScale * uPixelRatio;
+        gl_PointSize = clamp(rawSize, 1.5, uMaxPointSize);
         gl_Position = projectionMatrix * mvPosition;
       }
     `,
     fragmentShader: `
-      precision highp float;
+      precision ${precision} float;
       uniform float uOpacity;
       uniform float uPulse;
 
@@ -750,12 +1043,13 @@ export function createMetallicParticleField(
 
       void main() {
         vec2 c = gl_PointCoord - 0.5;
-        float dist = length(c);
-        if (dist > 0.5) discard;
+        float distSq = dot(c, c);
+        if (distSq > 0.25) discard;
+        float dist = sqrt(distSq);
 
         float edgeSoftness = mix(0.18, 0.46, vBlur);
         float disc = smoothstep(0.5, 0.5 - edgeSoftness, dist);
-        float core = exp(-dist * dist * mix(38.0, 10.0, vBlur));
+        float core = exp(-distSq * mix(38.0, 10.0, vBlur));
 
         vec3 silver = vec3(0.945, 0.941, 0.910);
         vec3 titanium = vec3(0.58, 0.61, 0.57);

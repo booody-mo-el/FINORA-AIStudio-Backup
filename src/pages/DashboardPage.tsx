@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import gsap from 'gsap';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, ArrowRight, Plus } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
@@ -26,6 +25,7 @@ interface DashboardPageProps {
   currencySymbol: string;
   userName: string;
   onNavigate: (page: PageId) => void;
+  introHandoff?: boolean;
   introComplete?: boolean;
 }
 
@@ -34,11 +34,12 @@ export function DashboardPage({
   currencySymbol,
   userName,
   onNavigate,
+  introHandoff = true,
   introComplete = true,
 }: DashboardPageProps) {
   const [monthlyStats, setMonthlyStats] = useState<MonthlyStat[]>([]);
-  const heroRef = useRef<HTMLDivElement | null>(null);
-  const hasAnimatedHeroRef = useRef(false);
+  const [fluidActive, setFluidActive] = useState(false);
+  const [sculptureActive, setSculptureActive] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -55,53 +56,72 @@ export function DashboardPage({
     };
   }, [summary.total_income, summary.total_expenses]);
 
-  // GSAP cinematic hero entrance synchronized with intro handoff
+  // Progressively activate WebGL decorative layers only AFTER intro unmounts and dashboard is interactive
   useEffect(() => {
-    if (!introComplete || hasAnimatedHeroRef.current) return;
-    hasAnimatedHeroRef.current = true;
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || !heroRef.current) return;
+    if (!introComplete) {
+      setFluidActive(false);
+      setSculptureActive(false);
+      return;
+    }
 
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        '.hero-reveal',
-        { opacity: 0, y: 14 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.72,
-          stagger: 0.08,
-          ease: 'power3.out',
-          clearProps: 'transform',
-        }
-      );
-    }, heroRef);
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
 
-    return () => ctx.revert();
+    let idleId: number | undefined;
+    const fluidTimer = window.setTimeout(() => {
+      setFluidActive(true);
+    }, 180);
+
+    const sculptureTimer = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(() => setSculptureActive(true), { timeout: 500 });
+      } else {
+        setSculptureActive(true);
+      }
+    }, 360);
+
+    return () => {
+      window.clearTimeout(fluidTimer);
+      window.clearTimeout(sculptureTimer);
+      if (idleId !== undefined) {
+        win.cancelIdleCallback?.(idleId);
+      }
+    };
   }, [introComplete]);
 
-  const balanceRatio =
-    summary.total_income > 0
-      ? Math.max(0, Math.min(1, summary.remaining_balance / summary.total_income))
-      : 0.5;
+  const balanceRatio = useMemo(
+    () =>
+      summary.total_income > 0
+        ? Math.max(0, Math.min(1, summary.remaining_balance / summary.total_income))
+        : 0.5,
+    [summary.total_income, summary.remaining_balance]
+  );
 
   const clampedUsage = Math.min(Math.max(summary.budget_usage_percent, 0), 100);
-  const savingsRatePct =
-    summary.total_income > 0
-      ? Math.round((summary.remaining_balance / summary.total_income) * 100)
-      : null;
-  const expenseRatioPct =
-    summary.total_income > 0
-      ? Math.round((summary.total_expenses / summary.total_income) * 100)
-      : null;
+  const savingsRatePct = useMemo(
+    () =>
+      summary.total_income > 0
+        ? Math.round((summary.remaining_balance / summary.total_income) * 100)
+        : null,
+    [summary.total_income, summary.remaining_balance]
+  );
+  const expenseRatioPct = useMemo(
+    () =>
+      summary.total_income > 0
+        ? Math.round((summary.total_expenses / summary.total_income) * 100)
+        : null,
+    [summary.total_income, summary.total_expenses]
+  );
 
-  const momDeltaPct = (() => {
+  const momDeltaPct = useMemo(() => {
     if (monthlyStats.length < 2) return null;
     const prev = monthlyStats[monthlyStats.length - 2];
     const curr = monthlyStats[monthlyStats.length - 1];
     if (!prev || prev.expenses <= 0) return null;
     return Math.round(((curr.expenses - prev.expenses) / prev.expenses) * 100);
-  })();
+  }, [monthlyStats]);
 
   return (
     <div className="space-y-10">
@@ -137,13 +157,10 @@ export function DashboardPage({
       )}
 
       {/* Editorial Hero Stage with Subtle WebGL Fluid Simulation & Liquid-Metal 3D Sculpture */}
-      <section
-        ref={heroRef}
-        className="relative rounded-2xl border border-[#303631]/80 bg-[#101211] overflow-hidden p-5 sm:p-7"
-      >
-        {/* Interactive WebGL Fluid Background (restrained behind text) */}
+      <section className="relative rounded-2xl border border-[#303631]/80 bg-[#101211] overflow-hidden p-5 sm:p-7">
+        {/* Interactive WebGL Fluid Background (activated progressively after intro unmounts) */}
         <div className="absolute inset-0 z-0 pointer-events-none opacity-80">
-          <FluidBackground />
+          <FluidBackground active={fluidActive} />
         </div>
         {/* Legibility vignette + controlled ambient radial glow */}
         <div
@@ -152,18 +169,22 @@ export function DashboardPage({
         />
         <div
           aria-hidden="true"
-          className="absolute -top-24 right-8 w-80 h-80 rounded-full pointer-events-none blur-3xl opacity-25"
+          className="absolute -top-24 right-8 w-80 h-80 rounded-full pointer-events-none opacity-35"
           style={{
             background: summary.is_over_budget
-              ? 'radial-gradient(circle, rgba(224,122,95,0.45) 0%, rgba(16,18,17,0) 72%)'
-              : 'radial-gradient(circle, rgba(183,227,107,0.35) 0%, rgba(16,18,17,0) 72%)',
+              ? 'radial-gradient(circle, rgba(224,122,95,0.42) 0%, rgba(224,122,95,0.14) 36%, rgba(16,18,17,0) 72%)'
+              : 'radial-gradient(circle, rgba(183,227,107,0.34) 0%, rgba(183,227,107,0.1) 36%, rgba(16,18,17,0) 72%)',
           }}
         />
 
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-7 flex flex-col justify-between py-1">
             <div className="space-y-6">
-              <div className="hero-reveal flex items-center justify-between gap-4">
+              <div
+                className={`flex items-center justify-between gap-4 transition-[opacity,transform] duration-500 ease-out ${
+                  introHandoff ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
+                }`}
+              >
                 <p className="text-xs tracking-wide text-[#929890]">
                   {userName} · Personal Financial Ledger
                 </p>
@@ -178,7 +199,11 @@ export function DashboardPage({
               </div>
 
               {/* Expressive Hero Balance */}
-              <div className="hero-reveal space-y-1.5">
+              <div
+                className={`space-y-1.5 transition-[opacity,transform] duration-500 delay-75 ease-out ${
+                  introHandoff ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm text-[#929890]">Remaining Balance</p>
                   {savingsRatePct !== null && (
@@ -197,6 +222,7 @@ export function DashboardPage({
                     value={summary.remaining_balance}
                     symbol={currencySymbol}
                     durationSec={0.95}
+                    active={introHandoff}
                     className={`font-editorial-num text-5xl sm:text-6xl font-normal tracking-tight ${
                       summary.remaining_balance >= 0 ? 'text-[#F1F0E8]' : 'text-[#E07A5F]'
                     }`}
@@ -208,7 +234,11 @@ export function DashboardPage({
               </div>
 
               {/* Framer Motion Count-Up Financial Summary Strip */}
-              <div className="hero-reveal grid grid-cols-1 sm:grid-cols-3 border-y border-[#303631] divide-y sm:divide-y-0 sm:divide-x divide-[#303631]">
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-3 border-y border-[#303631] divide-y sm:divide-y-0 sm:divide-x divide-[#303631] transition-[opacity,transform] duration-500 delay-150 ease-out ${
+                  introHandoff ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
+                }`}
+              >
                 <motion.div
                   key={`inc-${summary.total_income}`}
                   initial={{ opacity: 0.75 }}
@@ -221,6 +251,7 @@ export function DashboardPage({
                     value={summary.total_income}
                     symbol={currencySymbol}
                     durationSec={0.85}
+                    active={introHandoff}
                     className="font-editorial-num text-2xl sm:text-3xl font-normal text-[#B7E36B] mt-1 block"
                   />
                   <p className="text-[11px] text-[#929890] mt-1">Recorded inflows</p>
@@ -238,6 +269,7 @@ export function DashboardPage({
                     value={summary.total_expenses}
                     symbol={currencySymbol}
                     durationSec={0.85}
+                    active={introHandoff}
                     className="font-editorial-num text-2xl sm:text-3xl font-normal text-[#F1F0E8] mt-1 block"
                   />
                   <p className="text-[11px] font-mono-num text-[#929890] mt-1">
@@ -257,6 +289,7 @@ export function DashboardPage({
                     value={summary.monthly_budget}
                     symbol={currencySymbol}
                     durationSec={0.85}
+                    active={introHandoff}
                     className="font-editorial-num text-2xl sm:text-3xl font-normal text-[#F1F0E8] mt-1 block"
                   />
                   <p
@@ -273,7 +306,11 @@ export function DashboardPage({
             </div>
 
             {/* Refined Budget Progress Track with Calibrated Quartile Ticks */}
-            <div className="hero-reveal pt-6 space-y-2.5">
+            <div
+              className={`pt-6 space-y-2.5 transition-[opacity,transform] duration-500 delay-200 ease-out ${
+                introHandoff ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
+              }`}
+            >
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#929890]">Monthly Budget Allocation</span>
                 <span className="font-mono-num text-[#F1F0E8]">
@@ -285,7 +322,7 @@ export function DashboardPage({
               <div className="relative h-2 w-full rounded-full bg-[#171A18] border border-[#303631]/70 overflow-hidden">
                 <motion.div
                   initial={{ scaleX: 0 }}
-                  animate={{ scaleX: clampedUsage / 100 }}
+                  animate={{ scaleX: introHandoff ? clampedUsage / 100 : 0 }}
                   transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
                   style={{ transformOrigin: 'left' }}
                   className={`h-full w-full ${
@@ -314,7 +351,11 @@ export function DashboardPage({
           </div>
 
           {/* Signature FINORA Kinetic 3D Chrome Ribbon Sculpture Stage */}
-          <div className="hero-reveal lg:col-span-5 flex flex-col justify-between rounded-2xl bg-[#171A18]/90 border border-[#303631] hover:border-[#424A43] transition-colors duration-300 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] overflow-hidden">
+          <div
+            className={`lg:col-span-5 flex flex-col justify-between rounded-2xl bg-[#171A18]/90 border border-[#303631] hover:border-[#424A43] transition-[opacity,transform,border-color] duration-500 delay-150 ease-out shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] overflow-hidden ${
+              introHandoff ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2.5'
+            }`}
+          >
             <div className="px-5 pt-4 flex items-center justify-between">
               <span className="text-xs text-[#929890]">FINORA Kinetic Sculpture</span>
               <span
@@ -329,6 +370,7 @@ export function DashboardPage({
               variant="hero"
               balanceRatio={balanceRatio}
               isOverBudget={summary.is_over_budget}
+              active={sculptureActive}
             />
           </div>
         </div>
@@ -492,6 +534,7 @@ export function DashboardPage({
               variant="empty"
               interactive={false}
               isOverBudget={summary.is_over_budget}
+              active={sculptureActive}
               className="h-[155px] max-w-[260px] mx-auto"
             />
             <p className="text-sm text-[#929890]">No transactions logged yet.</p>
@@ -547,3 +590,5 @@ export function DashboardPage({
     </div>
   );
 }
+
+export default DashboardPage;

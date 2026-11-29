@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
@@ -28,23 +28,34 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadSplits = async () => {
-    setLoading(true);
-    try {
-      const res = await api.getSplits();
-      setSplits(res.splits);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load split expenses.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadSplits();
+    let active = true;
+    setLoading(true);
+    api
+      .getSplits()
+      .then((res) => {
+        if (active) setSplits(res.splits);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load split expenses.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const validNames = participants.map((p) => p.trim()).filter(Boolean);
+  const totalSplitsAmount = useMemo(
+    () => splits.reduce((acc, s) => acc + s.total_amount, 0),
+    [splits]
+  );
+
+  const validNames = useMemo(
+    () => participants.map((p) => p.trim()).filter(Boolean),
+    [participants]
+  );
   const parsedAmount = Number(totalAmount);
   const previewShare =
     Number.isFinite(parsedAmount) && parsedAmount > 0 && validNames.length >= 2
@@ -85,7 +96,7 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
 
     setSubmitting(true);
     try {
-      await api.createSplit({
+      const res = await api.createSplit({
         title: title.trim(),
         total_amount: numericAmount,
         participants: validNames,
@@ -93,7 +104,9 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
       setTitle('');
       setTotalAmount('');
       setParticipants(['', '']);
-      await loadSplits();
+      if (res?.split) {
+        setSplits((prev) => [res.split, ...prev]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create shared expense.');
     } finally {
@@ -106,7 +119,7 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
     setError(null);
     try {
       await api.deleteSplit(id);
-      await loadSplits();
+      setSplits((prev) => prev.filter((s) => s.id !== id));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete shared expense.');
     } finally {
@@ -255,7 +268,7 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
             <div className="flex items-center gap-3 text-xs font-mono-num text-[#929890]">
               {splits.length > 0 && (
                 <span>
-                  Total {formatMoney(splits.reduce((acc, s) => acc + s.total_amount, 0), currencySymbol)}
+                  Total {formatMoney(totalSplitsAmount, currencySymbol)}
                 </span>
               )}
               <span>
@@ -293,11 +306,10 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
                   return (
                     <motion.div
                       key={split.id}
-                      layout
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.3 }}
+                      transition={{ duration: 0.25 }}
                       className="p-5 sm:p-6 rounded-2xl bg-[#171A18] border border-[#303631] hover:border-[#424A43] transition-colors duration-200 shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] space-y-4"
                     >
                       <div className="flex items-start justify-between gap-4">
@@ -375,3 +387,5 @@ export function SplitExpensesPage({ currencySymbol }: SplitExpensesPageProps) {
     </div>
   );
 }
+
+export default SplitExpensesPage;

@@ -1,49 +1,41 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
+import { getDevicePerformanceProfile } from '../utils/devicePerformance';
 
 interface FluidBackgroundProps {
   className?: string;
+  active?: boolean;
 }
 
-function isLowPowerOrSoftware(): boolean {
-  try {
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return true;
-
-    const canvas = document.createElement('canvas');
-    const gl =
-      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
-      (canvas.getContext('webgl') as WebGLRenderingContext | null);
-    if (!gl) return true;
-
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
-export function FluidBackground({ className = '' }: FluidBackgroundProps) {
+export const FluidBackground = memo(function FluidBackground({
+  className = '',
+  active = true,
+}: FluidBackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [fallbackMode, setFallbackMode] = useState(false);
+  const [fallbackMode, setFallbackMode] = useState(() => {
+    const profile = getDevicePerformanceProfile();
+    return profile.tier !== 'high' || !profile.webgl2Supported || !profile.hasColorBufferFloat;
+  });
+  const [hasActivated, setHasActivated] = useState(active);
+  const [webglReady, setWebglReady] = useState(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const resumeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (active) {
+      if (!hasActivated) {
+        setHasActivated(true);
+      }
+      resumeRef.current?.();
+    }
+  }, [active, hasActivated]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || fallbackMode || !hasActivated) return;
 
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      setFallbackMode(true);
-      return;
-    }
-
-    const softwareOrLow = isLowPowerOrSoftware();
-    const isMobile = window.innerWidth < 768;
-
-    // On software WebGL or very constrained devices, use lightweight atmospheric fallback
-    if (softwareOrLow) {
+    const profile = getDevicePerformanceProfile();
+    if (profile.tier !== 'high' || !profile.webgl2Supported || !profile.hasColorBufferFloat) {
       setFallbackMode(true);
       return;
     }
@@ -54,6 +46,7 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       stencil: false,
       antialias: false,
       preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
     }) as WebGL2RenderingContext | null;
 
     if (!gl) {
@@ -62,21 +55,24 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     }
 
     const colorBufferFloat = gl.getExtension('EXT_color_buffer_float');
-    const halfFloatTexType = gl.HALF_FLOAT;
-    const rgba16f = colorBufferFloat ? gl.RGBA16F : gl.RGBA8;
-    const rg16f = colorBufferFloat ? gl.RG16F : gl.RGBA8;
-    const r16f = colorBufferFloat ? gl.R16F : gl.RGBA8;
-    const texType = colorBufferFloat ? halfFloatTexType : gl.UNSIGNED_BYTE;
-    const linearFilter = gl.getExtension('OES_texture_half_float_linear') || colorBufferFloat ? gl.LINEAR : gl.NEAREST;
-
     if (!colorBufferFloat) {
-      // Without float render targets, fallback gracefully to soft atmospheric canvas
       setFallbackMode(true);
       return;
     }
 
-    const simRes = isMobile ? 64 : 96;
-    const dyeRes = isMobile ? 256 : 384;
+    const halfFloatTexType = gl.HALF_FLOAT;
+    const rgba16f = gl.RGBA16F;
+    const rg16f = gl.RG16F;
+    const r16f = gl.R16F;
+    const texType = halfFloatTexType;
+    const linearFilter =
+      gl.getExtension('OES_texture_half_float_linear') || colorBufferFloat ? gl.LINEAR : gl.NEAREST;
+
+    const simRes = profile.isMobileViewport ? 64 : 96;
+    const dyeRes = profile.isMobileViewport ? 256 : 384;
+    const jacobiIterations = 10;
+    const maxDpr = 1.35;
+    const minFrameMs = 1000 / 60 - 2;
 
     const baseVertexShader = `#version 300 es
       precision highp float;
@@ -470,16 +466,23 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       dye.swap();
     }
 
+    let cachedRect: DOMRect = canvas.getBoundingClientRect();
+
     const resizeCanvas = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const w = Math.max(Math.floor(canvas.clientWidth * dpr), 1);
-      const h = Math.max(Math.floor(canvas.clientHeight * dpr), 1);
+      cachedRect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const w = Math.max(Math.floor(cachedRect.width * dpr), 1);
+      const h = Math.max(Math.floor(cachedRect.height * dpr), 1);
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
     };
     resizeCanvas();
+
+    const updateRectOnScroll = () => {
+      cachedRect = canvas.getBoundingClientRect();
+    };
 
     // Restrained FINORA brand fluid colors: #B7E36B (lime green) & #F1F0E8 (warm ivory)
     const palette: Array<[number, number, number]> = [
@@ -502,18 +505,17 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      if (!activeRef.current || cachedRect.width <= 0 || cachedRect.height <= 0) return;
       if (
-        e.clientX < rect.left ||
-        e.clientX > rect.right ||
-        e.clientY < rect.top ||
-        e.clientY > rect.bottom
+        e.clientX < cachedRect.left ||
+        e.clientX > cachedRect.right ||
+        e.clientY < cachedRect.top ||
+        e.clientY > cachedRect.bottom
       ) {
         return;
       }
-      const nx = (e.clientX - rect.left) / rect.width;
-      const ny = 1.0 - (e.clientY - rect.top) / rect.height;
+      const nx = (e.clientX - cachedRect.left) / cachedRect.width;
+      const ny = 1.0 - (e.clientY - cachedRect.top) / cachedRect.height;
       pointer.prevX = pointer.x;
       pointer.prevY = pointer.y;
       pointer.x = nx;
@@ -522,16 +524,24 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     };
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('resize', resizeCanvas, { passive: true });
+    window.addEventListener('scroll', updateRectOnScroll, { passive: true });
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => resizeCanvas())
+        : null;
+    resizeObserver?.observe(canvas);
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastFrameRenderTime = 0;
     let ambientTimer = 0;
     let isInViewport = true;
     let isTabVisible = document.visibilityState === 'visible';
     let disposed = false;
 
-    const shouldAnimate = () => !disposed && isInViewport && isTabVisible;
+    const shouldAnimate = () => !disposed && activeRef.current && isInViewport && isTabVisible;
 
     const step = (now: number) => {
       if (!shouldAnimate()) {
@@ -539,9 +549,14 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
         return;
       }
 
-      const dt = Math.min((now - lastTime) / 1000, 0.0166);
+      if (lastFrameRenderTime !== 0 && now - lastFrameRenderTime < minFrameMs) {
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      lastFrameRenderTime = now;
+
+      const dt = Math.min((now - lastTime) / 1000, 0.033);
       lastTime = now;
-      resizeCanvas();
 
       if (pointer.moved) {
         const dx = (pointer.x - pointer.prevX) * 260;
@@ -597,11 +612,11 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       blit(pressure.write);
       pressure.swap();
 
-      // Pressure solve (12 Jacobi iterations)
+      // Pressure solve (tier-calibrated Jacobi iterations)
       gl.useProgram(pressProg.program);
       gl.uniform2f(pressProg.uniforms.texelSize, velocity.read.texelSizeX, velocity.read.texelSizeY);
       gl.uniform1i(pressProg.uniforms.uDivergence, divergence.attach(0));
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < jacobiIterations; i++) {
         gl.uniform1i(pressProg.uniforms.uPressure, pressure.read.attach(1));
         blit(pressure.write);
         pressure.swap();
@@ -655,6 +670,7 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
         rafId = requestAnimationFrame(step);
       }
     };
+    resumeRef.current = resumeIfNeeded;
 
     const onVisibilityChange = () => {
       isTabVisible = document.visibilityState === 'visible';
@@ -677,15 +693,21 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
         : null;
     observer?.observe(canvas);
 
-    rafId = requestAnimationFrame(step);
+    if (shouldAnimate()) {
+      setWebglReady(true);
+      rafId = requestAnimationFrame(step);
+    }
 
     return () => {
       disposed = true;
+      resumeRef.current = null;
       cancelAnimationFrame(rafId);
       observer?.disconnect();
+      resizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('scroll', updateRectOnScroll);
       [velocity.read, velocity.write, dye.read, dye.write, divergence, curl, pressure.read, pressure.write].forEach(
         (fbo) => {
           gl.deleteTexture(fbo.texture);
@@ -699,9 +721,9 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
       gl.deleteBuffer(ibo);
       gl.deleteVertexArray(vao);
     };
-  }, []);
+  }, [fallbackMode, hasActivated]);
 
-  if (fallbackMode) {
+  if (fallbackMode || !hasActivated) {
     return (
       <div
         aria-hidden="true"
@@ -718,7 +740,9 @@ export function FluidBackground({ className = '' }: FluidBackgroundProps) {
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className={`pointer-events-none block w-full h-full ${className}`}
+      className={`pointer-events-none block w-full h-full transition-opacity duration-500 ${
+        webglReady ? 'opacity-100' : 'opacity-0'
+      } ${className}`}
     />
   );
-}
+});

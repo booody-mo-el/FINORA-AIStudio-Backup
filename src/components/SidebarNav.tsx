@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeftRight,
@@ -34,26 +35,33 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
-export function FinoraLogo({ variant = 'metallic' }: { variant?: FinoraLogoVariant }) {
+export const FinoraLogo = memo(function FinoraLogo({
+  variant = 'metallic',
+}: {
+  variant?: FinoraLogoVariant;
+}) {
   return (
     <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
       <FinoraBrandMark variant={variant} className="w-7 h-7" />
       <FinoraWordmark variant={variant} className="h-[13px] w-auto" />
     </div>
   );
-}
+});
 
-export function SidebarNav({
+export const SidebarNav = memo(function SidebarNav({
   activePage,
   onSelectPage,
   mobileOpen,
   onCloseMobile,
   userName,
 }: SidebarNavProps) {
-  const handleSelect = (id: PageId) => {
-    onSelectPage(id);
-    onCloseMobile();
-  };
+  const handleSelect = useCallback(
+    (id: PageId) => {
+      onSelectPage(id);
+      onCloseMobile();
+    },
+    [onSelectPage, onCloseMobile]
+  );
 
   const renderNavContent = (isMobile: boolean) => (
     <div className="flex flex-col h-full justify-between p-5 bg-[#101211] border-r border-[#303631]">
@@ -155,4 +163,4 @@ export function SidebarNav({
       </AnimatePresence>
     </>
   );
-}
+});

@@ -2,9 +2,9 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type UserConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig((): UserConfig => {
   return {
     plugins: [
       react(),
@@ -31,17 +31,34 @@ export default defineConfig(() => {
     build: {
       rolldownOptions: {
         output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/three')) {
-              return 'three';
-            }
-            if (
-              id.includes('node_modules/motion') ||
-              id.includes('node_modules/gsap') ||
-              id.includes('node_modules/lenis')
-            ) {
-              return 'motion';
-            }
+          codeSplitting: {
+            groups: [
+              {
+                name: 'react-vendor',
+                priority: 40,
+                test: /\/node_modules\/(react|react-dom|scheduler)\//,
+              },
+              {
+                name: 'three',
+                priority: 35,
+                test: /\/node_modules\/three\//,
+              },
+              {
+                name: 'r3f',
+                priority: 30,
+                test: /\/node_modules\/(@react-three|three-stdlib|troika-|suspend-react|its-fine|react-use-measure)\//,
+              },
+              {
+                name: 'charts',
+                priority: 25,
+                test: /\/node_modules\/(recharts|d3-|victory-vendor|lodash|eventemitter3)\//,
+              },
+              {
+                name: 'motion',
+                priority: 20,
+                test: /\/node_modules\/(motion|framer-motion|gsap|lenis)\//,
+              },
+            ],
           },
         },
       },

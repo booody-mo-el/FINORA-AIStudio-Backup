@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { api, formatMoney } from '../api/client';
@@ -10,19 +10,20 @@ import {
   CATEGORY_COLORS,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
+  type FinancialSummary,
   type PageId,
   type Transaction,
 } from '../types/finance';
 
 interface TransactionsPageProps {
   currencySymbol: string;
-  onDataChanged: () => Promise<void>;
+  onSummaryUpdated: (summary: FinancialSummary) => void;
   onNavigate: (page: PageId) => void;
 }
 
 export function TransactionsPage({
   currencySymbol,
-  onDataChanged,
+  onSummaryUpdated,
   onNavigate,
 }: TransactionsPageProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -33,37 +34,43 @@ export function TransactionsPage({
   const [search, setSearch] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  const loadTransactions = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.getTransactions({
-        type: typeFilter,
-        category: categoryFilter,
-        search,
-      });
-      setTransactions(res.transactions);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load transactions.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    const timer = setTimeout(() => {
-      loadTransactions();
-    }, 120);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    const delay = search.trim() ? 140 : 0;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await api.getTransactions({
+          type: typeFilter,
+          category: categoryFilter,
+          search,
+        });
+        if (active) setTransactions(res.transactions);
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Unable to load transactions.');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, delay);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [typeFilter, categoryFilter, search]);
 
   const handleDelete = async (id: number) => {
     setDeletingId(id);
     setError(null);
     try {
-      await api.deleteTransaction(id);
-      await Promise.all([loadTransactions(), onDataChanged()]);
+      const res = await api.deleteTransaction(id);
+      setTransactions((prev) => prev.filter((tx) => tx.id !== id));
+      if (res?.summary) {
+        onSummaryUpdated(res.summary);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to delete transaction.');
     } finally {
@@ -71,20 +78,32 @@ export function TransactionsPage({
     }
   };
 
-  const availableCategories =
-    typeFilter === 'expense'
-      ? [...EXPENSE_CATEGORIES]
-      : typeFilter === 'income'
-        ? [...INCOME_CATEGORIES]
-        : Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]));
+  const availableCategories = useMemo(
+    () =>
+      typeFilter === 'expense'
+        ? [...EXPENSE_CATEGORIES]
+        : typeFilter === 'income'
+          ? [...INCOME_CATEGORIES]
+          : Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])),
+    [typeFilter]
+  );
 
-  const filteredInflows = transactions
-    .filter((tx) => tx.tx_type === 'income')
-    .reduce((sum, tx) => sum + tx.amount, 0);
-  const filteredOutflows = transactions
-    .filter((tx) => tx.tx_type === 'expense')
-    .reduce((sum, tx) => sum + tx.amount, 0);
-  const filteredNet = filteredInflows - filteredOutflows;
+  const { filteredInflows, filteredOutflows, filteredNet } = useMemo(() => {
+    let inflows = 0;
+    let outflows = 0;
+    for (const tx of transactions) {
+      if (tx.tx_type === 'income') {
+        inflows += tx.amount;
+      } else {
+        outflows += tx.amount;
+      }
+    }
+    return {
+      filteredInflows: inflows,
+      filteredOutflows: outflows,
+      filteredNet: inflows - outflows,
+    };
+  }, [transactions]);
 
   return (
     <div className="space-y-8">
@@ -260,11 +279,10 @@ export function TransactionsPage({
                     return (
                       <motion.tr
                         key={tx.id}
-                        layout
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, x: -12 }}
-                        transition={{ duration: 0.24, delay: Math.min(idx * 0.025, 0.25) }}
+                        transition={{ duration: 0.2, delay: Math.min(idx * 0.02, 0.16) }}
                         className="group hover:bg-[#1D211E] transition-colors"
                       >
                         <td className="py-3.5 px-5 font-medium text-[#F1F0E8]">
@@ -319,3 +337,5 @@ export function TransactionsPage({
     </div>
   );
 }
+
+export default TransactionsPage;

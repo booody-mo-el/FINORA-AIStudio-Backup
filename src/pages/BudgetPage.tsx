@@ -10,22 +10,22 @@ import type { BudgetStatus, FinancialSummary } from '../types/finance';
 interface BudgetPageProps {
   summary: FinancialSummary;
   currencySymbol: string;
-  onDataChanged: () => Promise<void>;
+  onSummaryUpdated: (summary: FinancialSummary) => void;
 }
 
 export function BudgetPage({
   summary,
   currencySymbol,
-  onDataChanged,
+  onSummaryUpdated,
 }: BudgetPageProps) {
-  const [budgetStatus, setBudgetStatus] = useState<BudgetStatus>({
+  const [budgetStatus, setBudgetStatus] = useState<BudgetStatus>(() => ({
     monthly_budget: summary.monthly_budget,
     total_expenses: summary.total_expenses,
     remaining_budget: summary.remaining_budget,
     is_over_budget: summary.is_over_budget,
     budget_usage_percent: summary.budget_usage_percent,
     updated_at: summary.budget_updated_at,
-  });
+  }));
   const [budgetInput, setBudgetInput] = useState(
     summary.monthly_budget > 0 ? String(summary.monthly_budget) : ''
   );
@@ -34,21 +34,23 @@ export function BudgetPage({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    api
-      .getBudget()
-      .then((res) => {
-        if (!active) return;
-        setBudgetStatus(res);
-        setBudgetInput(res.monthly_budget > 0 ? String(res.monthly_budget) : '');
-      })
-      .catch(() => {
-        // Fallback to parent summary
-      });
-    return () => {
-      active = false;
-    };
-  }, [summary.monthly_budget, summary.total_expenses]);
+    setBudgetStatus({
+      monthly_budget: summary.monthly_budget,
+      total_expenses: summary.total_expenses,
+      remaining_budget: summary.remaining_budget,
+      is_over_budget: summary.is_over_budget,
+      budget_usage_percent: summary.budget_usage_percent,
+      updated_at: summary.budget_updated_at,
+    });
+    setBudgetInput(summary.monthly_budget > 0 ? String(summary.monthly_budget) : '');
+  }, [
+    summary.monthly_budget,
+    summary.total_expenses,
+    summary.remaining_budget,
+    summary.is_over_budget,
+    summary.budget_usage_percent,
+    summary.budget_updated_at,
+  ]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,7 +67,15 @@ export function BudgetPage({
     try {
       const updated = await api.updateBudget(parsed);
       setBudgetStatus(updated);
-      await onDataChanged();
+      onSummaryUpdated({
+        ...summary,
+        monthly_budget: updated.monthly_budget,
+        total_expenses: updated.total_expenses,
+        remaining_budget: updated.remaining_budget,
+        is_over_budget: updated.is_over_budget,
+        budget_usage_percent: updated.budget_usage_percent,
+        budget_updated_at: updated.updated_at,
+      });
       setSavedNotice(
         `Monthly budget updated to ${formatMoney(updated.monthly_budget, currencySymbol)}.`
       );
@@ -313,3 +323,5 @@ export function BudgetPage({
     </div>
   );
 }
+
+export default BudgetPage;

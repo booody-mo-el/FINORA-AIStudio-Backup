@@ -95,11 +95,11 @@ export function PWAInstallPrompt({ enabled }: { enabled: boolean }) {
           role="dialog"
           aria-label="Install FINORA"
           aria-live="polite"
-          initial={{ opacity: 0, y: -24, x: -8, filter: 'blur(8px)' }}
-          animate={{ opacity: 1, y: 0, x: 0, filter: 'blur(0px)' }}
-          exit={{ opacity: 0, y: -16, x: -8, filter: 'blur(6px)' }}
-          transition={{ duration: 0.72, ease: [0.16, 1, 0.3, 1] }}
-          className="finora-install-card fixed left-4 top-4 sm:left-6 sm:top-6 z-[100] w-[min(370px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#3A443B] bg-[#141815]/95 text-[#F1F0E8] shadow-[0_24px_80px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(241,240,232,0.08)] backdrop-blur-2xl"
+          initial={{ opacity: 0, y: -20, x: -6 }}
+          animate={{ opacity: 1, y: 0, x: 0 }}
+          exit={{ opacity: 0, y: -14, x: -6 }}
+          transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
+          className="finora-install-card fixed left-4 top-4 sm:left-6 sm:top-6 z-[100] w-[min(370px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#3A443B] bg-[#141815]/95 text-[#F1F0E8] shadow-[0_24px_80px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(241,240,232,0.08)] backdrop-blur-md"
         >
           <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#B7E36B]/70 to-transparent" />
           <div className="p-4 sm:p-[18px]">

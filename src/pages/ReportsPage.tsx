@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { api, formatMoney } from '../api/client';
 import { AnimatedCounter } from '../components/AnimatedCounter';
@@ -8,7 +8,7 @@ import {
   MonthlyBarChart,
   SpendingTrendChart,
 } from '../components/Charts';
-import { LazySculpture } from '../components/LazySculpture';
+import { LazySculpture, LazySculptureFallback } from '../components/LazySculpture';
 import { FinoraLogo } from '../components/SidebarNav';
 import type { ReportsData } from '../types/finance';
 
@@ -51,11 +51,77 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
     };
   }, []);
 
+  const filteredMonthly = useMemo(() => {
+    if (!report) return [];
+    return period === '3m'
+      ? report.monthly_statistics.slice(-3)
+      : period === '1m'
+        ? report.monthly_statistics.slice(-1)
+        : report.monthly_statistics;
+  }, [report, period]);
+
+  const {
+    periodIncome,
+    periodExpenses,
+    periodNet,
+    periodSavingsRate,
+    periodScopeLabel,
+    momExpenseDelta,
+    momIncomeDelta,
+  } = useMemo(() => {
+    if (!report) {
+      return {
+        periodIncome: 0,
+        periodExpenses: 0,
+        periodNet: 0,
+        periodSavingsRate: null as number | null,
+        periodScopeLabel: 'All recorded periods',
+        momExpenseDelta: null as number | null,
+        momIncomeDelta: null as number | null,
+      };
+    }
+
+    const hasMonthly = filteredMonthly.length > 0;
+    const pIncome =
+      period === 'all' || !hasMonthly
+        ? report.total_income
+        : filteredMonthly.reduce((acc, m) => acc + m.income, 0);
+    const pExpenses =
+      period === 'all' || !hasMonthly
+        ? report.total_expenses
+        : filteredMonthly.reduce((acc, m) => acc + m.expenses, 0);
+    const pNet =
+      period === 'all' || !hasMonthly ? report.remaining_balance : pIncome - pExpenses;
+    const pSavingsRate = pIncome > 0 ? Math.round((pNet / pIncome) * 100) : null;
+    const scopeLabel =
+      period === '3m'
+        ? 'Last 3 months'
+        : period === '1m'
+          ? filteredMonthly[0]?.label || 'Latest month'
+          : 'All recorded periods';
+
+    const stats = report.monthly_statistics;
+    const prevMonth = stats.length >= 2 ? stats[stats.length - 2] : null;
+    const latestMonth = stats.length >= 1 ? stats[stats.length - 1] : null;
+
+    return {
+      periodIncome: pIncome,
+      periodExpenses: pExpenses,
+      periodNet: pNet,
+      periodSavingsRate: pSavingsRate,
+      periodScopeLabel: scopeLabel,
+      momExpenseDelta:
+        prevMonth && latestMonth ? computePctDelta(latestMonth.expenses, prevMonth.expenses) : null,
+      momIncomeDelta:
+        prevMonth && latestMonth ? computePctDelta(latestMonth.income, prevMonth.income) : null,
+    };
+  }, [report, filteredMonthly, period]);
+
   if (loading) {
     return (
       <div className="space-y-6">
         <div className="rounded-2xl bg-[#171A18] border border-[#303631] shadow-[inset_0_1px_0_0_rgba(241,240,232,0.06)] p-8 flex flex-col items-center justify-center gap-3">
-          <LazySculpture variant="loader" interactive={false} className="h-[150px] max-w-[260px]" />
+          <LazySculptureFallback variant="loader" className="h-[150px] max-w-[260px]" />
           <FinoraLogo />
           <p className="text-xs tracking-[0.14em] uppercase text-[#929890]">
             Compiling Financial Analytics
@@ -73,45 +139,6 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
       </div>
     );
   }
-
-  const filteredMonthly =
-    period === '3m'
-      ? report.monthly_statistics.slice(-3)
-      : period === '1m'
-        ? report.monthly_statistics.slice(-1)
-        : report.monthly_statistics;
-
-  // Compute exact real totals for the active reporting period from SQLite monthly statistics
-  const hasMonthly = filteredMonthly.length > 0;
-  const periodIncome =
-    period === 'all' || !hasMonthly
-      ? report.total_income
-      : filteredMonthly.reduce((acc, m) => acc + m.income, 0);
-  const periodExpenses =
-    period === 'all' || !hasMonthly
-      ? report.total_expenses
-      : filteredMonthly.reduce((acc, m) => acc + m.expenses, 0);
-  const periodNet =
-    period === 'all' || !hasMonthly
-      ? report.remaining_balance
-      : periodIncome - periodExpenses;
-  const periodSavingsRate =
-    periodIncome > 0 ? Math.round((periodNet / periodIncome) * 100) : null;
-
-  const periodScopeLabel =
-    period === '3m'
-      ? 'Last 3 months'
-      : period === '1m'
-        ? filteredMonthly[0]?.label || 'Latest month'
-        : 'All recorded periods';
-
-  const stats = report.monthly_statistics;
-  const prevMonth = stats.length >= 2 ? stats[stats.length - 2] : null;
-  const latestMonth = stats.length >= 1 ? stats[stats.length - 1] : null;
-  const momExpenseDelta =
-    prevMonth && latestMonth ? computePctDelta(latestMonth.expenses, prevMonth.expenses) : null;
-  const momIncomeDelta =
-    prevMonth && latestMonth ? computePctDelta(latestMonth.income, prevMonth.income) : null;
 
   return (
     <div className="space-y-8">
@@ -394,3 +421,5 @@ export function ReportsPage({ currencySymbol }: ReportsPageProps) {
     </div>
   );
 }
+
+export default ReportsPage;

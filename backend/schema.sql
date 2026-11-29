@@ -30,3 +30,7 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_transactions_date_id ON transactions(date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_transactions_type_category ON transactions(tx_type, category);
+

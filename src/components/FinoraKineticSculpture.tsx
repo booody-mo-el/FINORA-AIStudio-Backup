@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import * as THREE from 'three';
+import {
+  getDevicePerformanceProfile,
+  usePrefersReducedMotion,
+  type PerformanceTier,
+} from '../utils/devicePerformance';
 
 export type SculptureVariant = 'hero' | 'welcome' | 'empty' | 'loader';
 
@@ -11,6 +14,7 @@ export interface FinoraKineticSculptureProps {
   variant?: SculptureVariant;
   className?: string;
   interactive?: boolean;
+  active?: boolean;
 }
 
 interface RibbonSpec {
@@ -25,35 +29,6 @@ interface RibbonSpec {
   twistTurns: number;
   twistOffset: number;
   phase?: number;
-}
-
-function probeRuntimeTier(): {
-  isSoftwareGl: boolean;
-  isLowPower: boolean;
-  webglSupported: boolean;
-} {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl =
-      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
-      (canvas.getContext('webgl') as WebGLRenderingContext | null);
-    if (!gl) {
-      return { isSoftwareGl: true, isLowPower: true, webglSupported: false };
-    }
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    const isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
-    return {
-      isSoftwareGl,
-      isLowPower: isSoftwareGl || cores <= 2,
-      webglSupported: true,
-    };
-  } catch {
-    return { isSoftwareGl: true, isLowPower: true, webglSupported: false };
-  }
 }
 
 /**
@@ -136,9 +111,10 @@ function createFlowingRibbonGeometry(spec: RibbonSpec): THREE.BufferGeometry {
   binormals.push(b0);
 
   const rotQuat = new THREE.Quaternion();
+  const scratchNormal = new THREE.Vector3();
   for (let i = 1; i < ringCount; i++) {
     rotQuat.setFromUnitVectors(tangents[i - 1], tangents[i]);
-    const prevN = normals[i - 1].clone().applyQuaternion(rotQuat).normalize();
+    const prevN = scratchNormal.copy(normals[i - 1]).applyQuaternion(rotQuat).normalize().clone();
     const prevB = new THREE.Vector3().crossVectors(tangents[i], prevN).normalize();
     normals.push(prevN);
     binormals.push(prevB);
@@ -159,16 +135,21 @@ function createFlowingRibbonGeometry(spec: RibbonSpec): THREE.BufferGeometry {
       const s = Math.sin(correction);
       const n = normals[i];
       const b = binormals[i];
-      const corrN = n.clone().multiplyScalar(c).addScaledVector(b, s).normalize();
-      const corrB = new THREE.Vector3().crossVectors(tangents[i], corrN).normalize();
-      normals[i] = corrN;
-      binormals[i] = corrB;
+      const nx = n.x * c + b.x * s;
+      const ny = n.y * c + b.y * s;
+      const nz = n.z * c + b.z * s;
+      n.set(nx, ny, nz).normalize();
+      b.crossVectors(tangents[i], n).normalize();
     }
   }
 
   const positions = new Float32Array(ringCount * vertCountPerRing * 3);
   const uvs = new Float32Array(ringCount * vertCountPerRing * 2);
-  const indices: number[] = [];
+  const indexCount = tubularSegments * radialSegments * 6;
+  const indices =
+    ringCount * vertCountPerRing > 65535
+      ? new Uint32Array(indexCount)
+      : new Uint16Array(indexCount);
 
   const localPos = new THREE.Vector3();
   const worldPos = new THREE.Vector3();
@@ -194,7 +175,6 @@ function createFlowingRibbonGeometry(spec: RibbonSpec): THREE.BufferGeometry {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
 
-      // Sculpted aerodynamic blade cross-section: crisp edges with sculpted spine
       const localX = w * cosT;
       const localY = th * sinT * (1.0 - 0.28 * (cosT * cosT));
 
@@ -214,21 +194,26 @@ function createFlowingRibbonGeometry(spec: RibbonSpec): THREE.BufferGeometry {
     }
   }
 
+  let ptr = 0;
   for (let i = 0; i < tubularSegments; i++) {
     for (let j = 0; j < radialSegments; j++) {
       const a = i * vertCountPerRing + j;
       const b = (i + 1) * vertCountPerRing + j;
       const c = (i + 1) * vertCountPerRing + (j + 1);
       const d = i * vertCountPerRing + (j + 1);
-      indices.push(a, b, d);
-      indices.push(b, c, d);
+      indices[ptr++] = a;
+      indices[ptr++] = b;
+      indices[ptr++] = d;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
     }
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
@@ -250,6 +235,118 @@ function createGroundingDiscTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSculptureEnvironmentTexture(accentHex: string): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#262B27');
+    bg.addColorStop(0.45, '#121513');
+    bg.addColorStop(1, '#080A09');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const topSoftbox = ctx.createRadialGradient(w * 0.5, h * 0.14, 4, w * 0.5, h * 0.14, w * 0.42);
+    topSoftbox.addColorStop(0, 'rgba(247, 246, 240, 0.96)');
+    topSoftbox.addColorStop(0.45, 'rgba(241, 240, 232, 0.42)');
+    topSoftbox.addColorStop(1, 'rgba(241, 240, 232, 0)');
+    ctx.fillStyle = topSoftbox;
+    ctx.fillRect(0, 0, w, h);
+
+    const leftFill = ctx.createRadialGradient(w * 0.18, h * 0.46, 4, w * 0.18, h * 0.46, w * 0.28);
+    leftFill.addColorStop(0, 'rgba(220, 225, 217, 0.78)');
+    leftFill.addColorStop(1, 'rgba(220, 225, 217, 0)');
+    ctx.fillStyle = leftFill;
+    ctx.fillRect(0, 0, w, h);
+
+    const rightFill = ctx.createRadialGradient(w * 0.84, h * 0.48, 4, w * 0.84, h * 0.48, w * 0.22);
+    rightFill.addColorStop(0, 'rgba(184, 189, 181, 0.55)');
+    rightFill.addColorStop(1, 'rgba(184, 189, 181, 0)');
+    ctx.fillStyle = rightFill;
+    ctx.fillRect(0, 0, w, h);
+
+    const accentGlow = ctx.createRadialGradient(w * 0.36, h * 0.78, 2, w * 0.36, h * 0.78, w * 0.26);
+    accentGlow.addColorStop(0, accentHex);
+    accentGlow.addColorStop(1, 'rgba(16, 18, 17, 0)');
+    ctx.globalAlpha = 0.38;
+    ctx.fillStyle = accentGlow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalAlpha = 1;
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createStudioChromeMatcapTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const cx = size / 2;
+  const cy = size / 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#141715';
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, cx - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    const baseGrad = ctx.createLinearGradient(0, 0, size * 0.25, size);
+    baseGrad.addColorStop(0, '#D8DBD4');
+    baseGrad.addColorStop(0.28, '#6B726C');
+    baseGrad.addColorStop(0.55, '#1D221E');
+    baseGrad.addColorStop(0.8, '#3B423C');
+    baseGrad.addColorStop(1, '#0C0E0D');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    const topBox = ctx.createRadialGradient(cx * 0.92, size * 0.22, 4, cx * 0.92, size * 0.22, size * 0.42);
+    topBox.addColorStop(0, 'rgba(252, 251, 246, 0.98)');
+    topBox.addColorStop(0.32, 'rgba(241, 240, 232, 0.62)');
+    topBox.addColorStop(1, 'rgba(241, 240, 232, 0)');
+    ctx.fillStyle = topBox;
+    ctx.fillRect(0, 0, size, size);
+
+    const leftRim = ctx.createRadialGradient(size * 0.18, cy * 0.95, 2, size * 0.18, cy * 0.95, size * 0.34);
+    leftRim.addColorStop(0, 'rgba(226, 230, 223, 0.82)');
+    leftRim.addColorStop(0.5, 'rgba(174, 180, 170, 0.28)');
+    leftRim.addColorStop(1, 'rgba(174, 180, 170, 0)');
+    ctx.fillStyle = leftRim;
+    ctx.fillRect(0, 0, size, size);
+
+    const horizon = ctx.createLinearGradient(0, cy * 0.92, 0, cy * 1.28);
+    horizon.addColorStop(0, 'rgba(241, 240, 232, 0)');
+    horizon.addColorStop(0.5, 'rgba(235, 237, 230, 0.42)');
+    horizon.addColorStop(1, 'rgba(20, 23, 21, 0)');
+    ctx.fillStyle = horizon;
+    ctx.fillRect(0, 0, size, size);
+
+    const rimBounce = ctx.createRadialGradient(size * 0.72, size * 0.8, 2, size * 0.72, size * 0.8, size * 0.32);
+    rimBounce.addColorStop(0, 'rgba(183, 227, 107, 0.28)');
+    rimBounce.addColorStop(1, 'rgba(183, 227, 107, 0)');
+    ctx.fillStyle = rimBounce;
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -323,6 +420,168 @@ function createAmbientMotes(count: number): {
   return { geometry, material };
 }
 
+function buildSculptureGeometries(tier: PerformanceTier) {
+  const isHighTier = tier === 'high';
+  const isLowTier = tier === 'low';
+  const segT = isLowTier ? 72 : isHighTier ? 196 : 112;
+  const segR = isLowTier ? 9 : isHighTier ? 18 : 11;
+
+  // 1. Primary Sweeping 3-Lobe Mirror-Chrome Flowing Loop
+  const chromePts: THREE.Vector3[] = [];
+  const chromeSteps = isLowTier ? 32 : 48;
+  for (let i = 0; i < chromeSteps; i++) {
+    const t = (i / chromeSteps) * Math.PI * 2;
+    const r = 1.2 + 0.35 * Math.cos(3 * t);
+    const x = r * Math.cos(t) + 0.15 * Math.sin(2 * t);
+    const y = 0.58 * Math.sin(3 * t + 0.35) + 0.18 * Math.cos(t);
+    const z = r * Math.sin(t) * 0.78 + 0.3 * Math.cos(2 * t - 0.5);
+    chromePts.push(new THREE.Vector3(x, y, z));
+  }
+  const chromeGeo = createFlowingRibbonGeometry({
+    points: chromePts,
+    closed: true,
+    tubularSegments: segT,
+    radialSegments: segR,
+    width: 0.215,
+    thickness: 0.042,
+    widthVariation: 0.38,
+    lobeFreq: 3,
+    twistTurns: 1,
+    twistOffset: 0.25,
+  });
+
+  // 2. Secondary Counter-Flowing Obsidian Titanium Ribbon
+  const obsidianPts: THREE.Vector3[] = [];
+  const obsSteps = isLowTier ? 28 : 42;
+  for (let i = 0; i < obsSteps; i++) {
+    const t = (i / obsSteps) * Math.PI * 2;
+    const r = 1.07 + 0.28 * Math.sin(2 * t + 0.75);
+    const x = r * Math.cos(-t + 0.9) * 0.94;
+    const y = 0.72 * Math.cos(2 * t - 0.35) + 0.13 * Math.sin(t);
+    const z = r * Math.sin(-t + 0.9) * 0.88;
+    obsidianPts.push(new THREE.Vector3(x, y, z));
+  }
+  const obsidianGeo = createFlowingRibbonGeometry({
+    points: obsidianPts,
+    closed: true,
+    tubularSegments: isLowTier ? 64 : isHighTier ? 168 : 104,
+    radialSegments: segR,
+    width: 0.165,
+    thickness: 0.036,
+    widthVariation: 0.32,
+    lobeFreq: 2,
+    twistTurns: 1,
+    twistOffset: 1.15,
+    phase: 0.8,
+  });
+
+  // 3. Tertiary Satin Champagne-Silver Equilibrium Ribbon
+  const silverPts: THREE.Vector3[] = [];
+  const silSteps = isLowTier ? 26 : 38;
+  for (let i = 0; i < silSteps; i++) {
+    const t = (i / silSteps) * Math.PI * 2;
+    const x = 0.96 * Math.cos(t + 0.35) + 0.22 * Math.cos(2 * t);
+    const y = 0.45 * Math.sin(2 * t + 1.1) - 0.1 * Math.cos(t);
+    const z = 0.88 * Math.sin(t + 0.35) - 0.16 * Math.sin(3 * t);
+    silverPts.push(new THREE.Vector3(x, y, z));
+  }
+  const silverGeo = createFlowingRibbonGeometry({
+    points: silverPts,
+    closed: true,
+    tubularSegments: isLowTier ? 56 : isHighTier ? 144 : 88,
+    radialSegments: isLowTier ? 8 : isHighTier ? 14 : 10,
+    width: 0.11,
+    thickness: 0.025,
+    widthVariation: 0.28,
+    lobeFreq: 2,
+    twistTurns: 1,
+    twistOffset: -0.6,
+  });
+
+  // 4. Quaternary Asymmetric Sculpted Fin-Bevel Chrome Arc
+  const finPts: THREE.Vector3[] = [];
+  const finSteps = isLowTier ? 20 : 30;
+  const finSpan = Math.PI * 1.05;
+  for (let i = 0; i < finSteps; i++) {
+    const u = i / (finSteps - 1);
+    const a = -finSpan * 0.45 + u * finSpan;
+    const rad = 1.46 + 0.14 * Math.sin(u * Math.PI);
+    finPts.push(
+      new THREE.Vector3(
+        Math.cos(a) * rad * 0.92,
+        0.42 * Math.sin(u * Math.PI * 1.4 - 0.35) + 0.24,
+        Math.sin(a) * rad * 0.86
+      )
+    );
+  }
+  const finGeo = createFlowingRibbonGeometry({
+    points: finPts,
+    closed: false,
+    tubularSegments: isLowTier ? 44 : isHighTier ? 104 : 68,
+    radialSegments: isLowTier ? 8 : isHighTier ? 12 : 9,
+    width: 0.092,
+    thickness: 0.02,
+    widthVariation: 0.18,
+    lobeFreq: 1,
+    twistTurns: 0.45,
+    twistOffset: 0.3,
+  });
+
+  // 5. Precision Controlled Lime Equilibrium Flow Filament
+  const filamentPts: THREE.Vector3[] = [];
+  const filSteps = isLowTier ? 24 : 36;
+  for (let i = 0; i < filSteps; i++) {
+    const t = (i / filSteps) * Math.PI * 2;
+    const x = 0.79 * Math.sin(t) + 0.24 * Math.cos(2 * t + 0.3);
+    const y = 0.69 * Math.cos(t + 0.4) + 0.16 * Math.sin(3 * t);
+    const z = 0.74 * Math.sin(2 * t - 0.4);
+    filamentPts.push(new THREE.Vector3(x, y, z));
+  }
+  const filamentGeo = createFlowingRibbonGeometry({
+    points: filamentPts,
+    closed: true,
+    tubularSegments: isLowTier ? 48 : isHighTier ? 136 : 80,
+    radialSegments: isLowTier ? 7 : 9,
+    width: 0.038,
+    thickness: 0.013,
+    widthVariation: 0.24,
+    lobeFreq: 3,
+    twistTurns: 2,
+    twistOffset: 0,
+  });
+
+  // 6. Open Architectural Meridian Cradle Arc
+  const cradlePts: THREE.Vector3[] = [];
+  const cradleSteps = isLowTier ? 18 : 26;
+  const arcSpan = Math.PI * 1.24;
+  for (let i = 0; i < cradleSteps; i++) {
+    const u = i / (cradleSteps - 1);
+    const a = -arcSpan * 0.5 + u * arcSpan;
+    const rad = 1.68;
+    cradlePts.push(
+      new THREE.Vector3(
+        Math.cos(a) * rad,
+        -0.69 + Math.sin(u * Math.PI) * 0.14,
+        Math.sin(a) * rad * 0.85
+      )
+    );
+  }
+  const cradleGeo = createFlowingRibbonGeometry({
+    points: cradlePts,
+    closed: false,
+    tubularSegments: isLowTier ? 38 : isHighTier ? 92 : 58,
+    radialSegments: isLowTier ? 7 : 9,
+    width: 0.056,
+    thickness: 0.018,
+    widthVariation: 0.1,
+    lobeFreq: 1,
+    twistTurns: 0.25,
+    twistOffset: 0.4,
+  });
+
+  return { chromeGeo, obsidianGeo, silverGeo, finGeo, filamentGeo, cradleGeo };
+}
+
 interface VariantCameraPreset {
   camPos: [number, number, number];
   fov: number;
@@ -367,586 +626,8 @@ const VARIANT_PRESETS: Record<SculptureVariant, VariantCameraPreset> = {
   },
 };
 
-// Reusable math scratch objects (zero GC allocations inside useFrame)
 const _targetAccent = new THREE.Color();
 const _targetLook = new THREE.Vector3(0, 0, 0);
-
-interface SculptureStageProps {
-  balanceRatio: number;
-  isOverBudget: boolean;
-  variant: SculptureVariant;
-  interactive: boolean;
-  isSoftwareGl: boolean;
-  isLowPower: boolean;
-  prefersReduced: boolean;
-  pointerRef: MutableRefObject<{ x: number; y: number; hovered: boolean }>;
-}
-
-function SculptureScene({
-  balanceRatio,
-  isOverBudget,
-  variant,
-  interactive,
-  isSoftwareGl,
-  isLowPower,
-  prefersReduced,
-  pointerRef,
-}: SculptureStageProps) {
-  const { camera } = useThree();
-  const preset = VARIANT_PRESETS[variant];
-
-  const rootGroupRef = useRef<THREE.Group | null>(null);
-  const chromeRibbonRef = useRef<THREE.Mesh | null>(null);
-  const obsidianRibbonRef = useRef<THREE.Mesh | null>(null);
-  const silverRibbonRef = useRef<THREE.Mesh | null>(null);
-  const finArcRef = useRef<THREE.Mesh | null>(null);
-  const filamentRef = useRef<THREE.Mesh | null>(null);
-  const cradleRef = useRef<THREE.Mesh | null>(null);
-
-  const filamentMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
-  const rimLightRef = useRef<THREE.SpotLight | null>(null);
-  const sweepLightRef = useRef<THREE.PointLight | null>(null);
-
-  const chromeUniforms = useMemo(
-    () => ({
-      uTime: { value: 0 },
-      uAmp: { value: prefersReduced || isSoftwareGl ? 0 : 0.017 },
-    }),
-    [prefersReduced, isSoftwareGl]
-  );
-
-  // Build 6 bespoke procedural metallic geometries + brushed roughness map + atmospheric motes
-  const assets = useMemo(() => {
-    const segT = isLowPower ? 128 : 236;
-    const segR = isLowPower ? 12 : 20;
-
-    // 1. Primary Sweeping 3-Lobe Mirror-Chrome Flowing Loop
-    const chromePts: THREE.Vector3[] = [];
-    const chromeSteps = 52;
-    for (let i = 0; i < chromeSteps; i++) {
-      const t = (i / chromeSteps) * Math.PI * 2;
-      const r = 1.2 + 0.35 * Math.cos(3 * t);
-      const x = r * Math.cos(t) + 0.15 * Math.sin(2 * t);
-      const y = 0.58 * Math.sin(3 * t + 0.35) + 0.18 * Math.cos(t);
-      const z = r * Math.sin(t) * 0.78 + 0.3 * Math.cos(2 * t - 0.5);
-      chromePts.push(new THREE.Vector3(x, y, z));
-    }
-    const chromeGeo = createFlowingRibbonGeometry({
-      points: chromePts,
-      closed: true,
-      tubularSegments: segT,
-      radialSegments: segR,
-      width: 0.215,
-      thickness: 0.042,
-      widthVariation: 0.38,
-      lobeFreq: 3,
-      twistTurns: 1,
-      twistOffset: 0.25,
-    });
-
-    // 2. Secondary Counter-Flowing Obsidian Titanium Ribbon
-    const obsidianPts: THREE.Vector3[] = [];
-    const obsSteps = 46;
-    for (let i = 0; i < obsSteps; i++) {
-      const t = (i / obsSteps) * Math.PI * 2;
-      const r = 1.07 + 0.28 * Math.sin(2 * t + 0.75);
-      const x = r * Math.cos(-t + 0.9) * 0.94;
-      const y = 0.72 * Math.cos(2 * t - 0.35) + 0.13 * Math.sin(t);
-      const z = r * Math.sin(-t + 0.9) * 0.88;
-      obsidianPts.push(new THREE.Vector3(x, y, z));
-    }
-    const obsidianGeo = createFlowingRibbonGeometry({
-      points: obsidianPts,
-      closed: true,
-      tubularSegments: isLowPower ? 112 : 196,
-      radialSegments: segR,
-      width: 0.165,
-      thickness: 0.036,
-      widthVariation: 0.32,
-      lobeFreq: 2,
-      twistTurns: 1,
-      twistOffset: 1.15,
-      phase: 0.8,
-    });
-
-    // 3. Tertiary Satin Champagne-Silver Equilibrium Ribbon
-    const silverPts: THREE.Vector3[] = [];
-    const silSteps = 42;
-    for (let i = 0; i < silSteps; i++) {
-      const t = (i / silSteps) * Math.PI * 2;
-      const x = 0.96 * Math.cos(t + 0.35) + 0.22 * Math.cos(2 * t);
-      const y = 0.45 * Math.sin(2 * t + 1.1) - 0.1 * Math.cos(t);
-      const z = 0.88 * Math.sin(t + 0.35) - 0.16 * Math.sin(3 * t);
-      silverPts.push(new THREE.Vector3(x, y, z));
-    }
-    const silverGeo = createFlowingRibbonGeometry({
-      points: silverPts,
-      closed: true,
-      tubularSegments: isLowPower ? 96 : 168,
-      radialSegments: isLowPower ? 10 : 16,
-      width: 0.11,
-      thickness: 0.025,
-      widthVariation: 0.28,
-      lobeFreq: 2,
-      twistTurns: 1,
-      twistOffset: -0.6,
-    });
-
-    // 4. Quaternary Asymmetric Sculpted Fin-Bevel Chrome Arc (open calligraphic sweep)
-    const finPts: THREE.Vector3[] = [];
-    const finSteps = 32;
-    const finSpan = Math.PI * 1.05;
-    for (let i = 0; i < finSteps; i++) {
-      const u = i / (finSteps - 1);
-      const a = -finSpan * 0.45 + u * finSpan;
-      const rad = 1.46 + 0.14 * Math.sin(u * Math.PI);
-      finPts.push(
-        new THREE.Vector3(
-          Math.cos(a) * rad * 0.92,
-          0.42 * Math.sin(u * Math.PI * 1.4 - 0.35) + 0.24,
-          Math.sin(a) * rad * 0.86
-        )
-      );
-    }
-    const finGeo = createFlowingRibbonGeometry({
-      points: finPts,
-      closed: false,
-      tubularSegments: isLowPower ? 72 : 120,
-      radialSegments: isLowPower ? 10 : 14,
-      width: 0.092,
-      thickness: 0.02,
-      widthVariation: 0.18,
-      lobeFreq: 1,
-      twistTurns: 0.45,
-      twistOffset: 0.3,
-    });
-
-    // 5. Precision Controlled Lime Equilibrium Flow Filament
-    const filamentPts: THREE.Vector3[] = [];
-    const filSteps = 40;
-    for (let i = 0; i < filSteps; i++) {
-      const t = (i / filSteps) * Math.PI * 2;
-      const x = 0.79 * Math.sin(t) + 0.24 * Math.cos(2 * t + 0.3);
-      const y = 0.69 * Math.cos(t + 0.4) + 0.16 * Math.sin(3 * t);
-      const z = 0.74 * Math.sin(2 * t - 0.4);
-      filamentPts.push(new THREE.Vector3(x, y, z));
-    }
-    const filamentGeo = createFlowingRibbonGeometry({
-      points: filamentPts,
-      closed: true,
-      tubularSegments: isLowPower ? 88 : 156,
-      radialSegments: 10,
-      width: 0.038,
-      thickness: 0.013,
-      widthVariation: 0.24,
-      lobeFreq: 3,
-      twistTurns: 2,
-      twistOffset: 0,
-    });
-
-    // 6. Open Architectural Meridian Cradle Arc
-    const cradlePts: THREE.Vector3[] = [];
-    const cradleSteps = 28;
-    const arcSpan = Math.PI * 1.24;
-    for (let i = 0; i < cradleSteps; i++) {
-      const u = i / (cradleSteps - 1);
-      const a = -arcSpan * 0.5 + u * arcSpan;
-      const rad = 1.68;
-      cradlePts.push(
-        new THREE.Vector3(
-          Math.cos(a) * rad,
-          -0.69 + Math.sin(u * Math.PI) * 0.14,
-          Math.sin(a) * rad * 0.85
-        )
-      );
-    }
-    const cradleGeo = createFlowingRibbonGeometry({
-      points: cradlePts,
-      closed: false,
-      tubularSegments: isLowPower ? 64 : 104,
-      radialSegments: 10,
-      width: 0.056,
-      thickness: 0.018,
-      widthVariation: 0.1,
-      lobeFreq: 1,
-      twistTurns: 0.25,
-      twistOffset: 0.4,
-    });
-
-    const brushedRoughnessTex = createBrushedRoughnessTexture();
-    const groundingTex = isSoftwareGl ? createGroundingDiscTexture() : null;
-    const motes = createAmbientMotes(isLowPower ? 16 : 36);
-
-    return {
-      chromeGeo,
-      obsidianGeo,
-      silverGeo,
-      finGeo,
-      filamentGeo,
-      cradleGeo,
-      brushedRoughnessTex,
-      groundingTex,
-      motes,
-    };
-  }, [isLowPower, isSoftwareGl]);
-
-  useEffect(() => {
-    return () => {
-      assets.chromeGeo.dispose();
-      assets.obsidianGeo.dispose();
-      assets.silverGeo.dispose();
-      assets.finGeo.dispose();
-      assets.filamentGeo.dispose();
-      assets.cradleGeo.dispose();
-      assets.brushedRoughnessTex.dispose();
-      assets.groundingTex?.dispose();
-      assets.motes.geometry.dispose();
-      assets.motes.material.dispose();
-    };
-  }, [assets]);
-
-  const timeRef = useRef(0);
-
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const t = prefersReduced ? 0 : (timeRef.current += dt * preset.speedMult);
-
-    chromeUniforms.uTime.value = t;
-    assets.motes.material.uniforms.uTime.value = t;
-
-    // Smoothly transition financial equilibrium state (Balanced vs Over Limit)
-    _targetAccent.setHex(isOverBudget ? 0xe07a5f : 0xb7e36b);
-    assets.motes.material.uniforms.uAccent.value.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
-
-    if (filamentMatRef.current) {
-      filamentMatRef.current.color.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
-      filamentMatRef.current.emissive.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
-      filamentMatRef.current.emissiveIntensity =
-        prefersReduced ? 0.18 : 0.16 + 0.08 * Math.sin(t * 1.45);
-    }
-    if (rimLightRef.current) {
-      rimLightRef.current.color.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
-    }
-    if (sweepLightRef.current && !prefersReduced) {
-      // Smoothly orbit a subtle specular light so metallic reflections glide organically across surfaces
-      sweepLightRef.current.position.set(
-        Math.cos(t * 0.42) * 3.6,
-        1.4 + Math.sin(t * 0.35) * 0.9,
-        Math.sin(t * 0.42) * 3.6
-      );
-      sweepLightRef.current.intensity = 2.4 + Math.sin(t * 0.85) * 0.45;
-    }
-
-    const group = rootGroupRef.current;
-    if (group) {
-      const pointer = interactive ? pointerRef.current : { x: 0, y: 0, hovered: false };
-      const hoverScale = (pointer.hovered ? 1.032 : 1.0) * preset.scaleMult;
-
-      // Calm continuous organic poise + subtle pointer response
-      const baseYaw = (prefersReduced ? 0.35 : t * 0.095) + preset.baseYaw;
-      const targetYaw = baseYaw + pointer.x * 0.34;
-      const targetPitch =
-        preset.basePitch +
-        (prefersReduced ? 0 : Math.sin(t * 0.26) * 0.075) -
-        pointer.y * 0.22;
-      const targetRoll = (balanceRatio - 0.5) * 0.14;
-
-      group.rotation.y = THREE.MathUtils.damp(group.rotation.y, targetYaw, 3.4, dt);
-      group.rotation.x = THREE.MathUtils.damp(group.rotation.x, targetPitch, 3.4, dt);
-      group.rotation.z = THREE.MathUtils.damp(group.rotation.z, targetRoll, 2.8, dt);
-
-      const floatY = prefersReduced ? 0 : Math.sin(t * 0.65) * 0.048;
-      group.position.y = THREE.MathUtils.damp(group.position.y, floatY, 4.0, dt);
-
-      const s = THREE.MathUtils.damp(group.scale.x, hoverScale, 4.4, dt);
-      group.scale.setScalar(s);
-    }
-
-    if (!prefersReduced) {
-      if (chromeRibbonRef.current) {
-        chromeRibbonRef.current.rotation.y = t * 0.048;
-        chromeRibbonRef.current.rotation.z = Math.sin(t * 0.32) * 0.045;
-      }
-      if (obsidianRibbonRef.current) {
-        obsidianRibbonRef.current.rotation.y = -t * 0.062;
-        obsidianRibbonRef.current.rotation.x = Math.cos(t * 0.28) * 0.055;
-      }
-      if (silverRibbonRef.current) {
-        silverRibbonRef.current.rotation.y = t * 0.076;
-        silverRibbonRef.current.rotation.z = Math.cos(t * 0.36) * 0.06;
-      }
-      if (finArcRef.current) {
-        finArcRef.current.rotation.y = -t * 0.052 + 0.55;
-        finArcRef.current.rotation.z = Math.sin(t * 0.4) * 0.08;
-      }
-      if (filamentRef.current) {
-        filamentRef.current.rotation.y = -t * 0.088;
-        filamentRef.current.rotation.x = Math.sin(t * 0.42) * 0.07;
-      }
-      if (cradleRef.current) {
-        cradleRef.current.rotation.y = Math.sin(t * 0.22) * 0.2 + 0.4;
-      }
-    }
-
-    // Subtle smooth camera parallax & focal breathing
-    const pointer = interactive ? pointerRef.current : { x: 0, y: 0, hovered: false };
-    const breathZ = prefersReduced ? 0 : Math.sin(t * 0.38) * 0.14;
-    const targetCamX = preset.camPos[0] + pointer.x * 0.36;
-    const targetCamY = preset.camPos[1] + pointer.y * 0.2;
-    const targetCamZ = preset.camPos[2] + breathZ;
-
-    camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 3.0, dt);
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 3.0, dt);
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 2.6, dt);
-    camera.lookAt(_targetLook);
-  });
-
-  const accentHex = isOverBudget ? '#E07A5F' : '#B7E36B';
-
-  return (
-    <>
-      {/* Procedural Studio Softbox Environment (zero external HDR fetch) */}
-      <Environment resolution={isSoftwareGl ? 64 : 256} frames={1}>
-        <Lightformer
-          form="rect"
-          intensity={3.1}
-          color="#F5F4EE"
-          scale={[10, 2.2, 1]}
-          position={[0, 5.2, 1.5]}
-          rotation={[Math.PI / 2.3, 0, 0.2]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={2.0}
-          color="#DCE1D9"
-          scale={[2.4, 8, 1]}
-          position={[-5.5, 1.2, 2.2]}
-          rotation={[0, Math.PI / 2.6, 0]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={1.35}
-          color="#B8BDB5"
-          scale={[2.0, 6.5, 1]}
-          position={[5.5, 0.5, -1.2]}
-          rotation={[0, -Math.PI / 2.4, 0]}
-        />
-        <Lightformer
-          form="rect"
-          intensity={1.65}
-          color={accentHex}
-          scale={[6, 1.2, 1]}
-          position={[-2.2, -1.8, -5.2]}
-          rotation={[0.25, 0.35, 0]}
-        />
-        <Lightformer
-          form="ring"
-          intensity={0.48}
-          color="#1D221E"
-          scale={[8, 8, 1]}
-          position={[0, -4.5, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        />
-      </Environment>
-
-      {/* Calibrated 3-point studio lighting rig + orbiting specular highlight */}
-      <hemisphereLight args={['#F1F0E8', '#101211', 0.44]} />
-
-      <directionalLight
-        position={[4.6, 5.8, 4.2]}
-        intensity={1.82}
-        color="#F5F4EE"
-        castShadow={!isSoftwareGl && !isLowPower}
-        shadow-mapSize={[1024, 1024]}
-        shadow-camera-near={1}
-        shadow-camera-far={18}
-        shadow-camera-left={-3}
-        shadow-camera-right={3}
-        shadow-camera-top={3}
-        shadow-camera-bottom={-3}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.02}
-      />
-
-      <directionalLight position={[-4.5, 1.4, 3.0]} intensity={0.72} color="#929890" />
-
-      <pointLight
-        ref={sweepLightRef}
-        position={[3.4, 1.4, 2.2]}
-        intensity={2.4}
-        distance={14}
-        decay={2}
-        color="#F7F6F0"
-      />
-
-      <spotLight
-        ref={rimLightRef}
-        position={[-3.2, -1.5, -3.6]}
-        intensity={5.4}
-        distance={15}
-        angle={0.68}
-        penumbra={0.85}
-        decay={2}
-        color="#B7E36B"
-      />
-
-      {/* FINORA KINETIC SCULPTURE */}
-      <group ref={rootGroupRef}>
-        {/* 1. Primary Mirror-Chrome Flowing Ribbon */}
-        <mesh
-          ref={chromeRibbonRef}
-          geometry={assets.chromeGeo}
-          castShadow={!isSoftwareGl && !isLowPower}
-          receiveShadow={!isSoftwareGl && !isLowPower}
-        >
-          <meshPhysicalMaterial
-            color="#EFEFE9"
-            metalness={0.99}
-            roughness={0.065}
-            roughnessMap={assets.brushedRoughnessTex}
-            anisotropy={0.88}
-            anisotropyRotation={0.35}
-            clearcoat={1.0}
-            clearcoatRoughness={0.035}
-            envMapIntensity={1.75}
-            customProgramCacheKey={() => 'finora-chrome-ribbon-wave'}
-            onBeforeCompile={(shader) => {
-              shader.uniforms.uTime = chromeUniforms.uTime;
-              shader.uniforms.uAmp = chromeUniforms.uAmp;
-              shader.vertexShader =
-                `
-                uniform float uTime;
-                uniform float uAmp;
-                ` + shader.vertexShader;
-              shader.vertexShader = shader.vertexShader.replace(
-                '#include <begin_vertex>',
-                `
-                #include <begin_vertex>
-                float ribbonWave = sin(position.x * 2.4 + position.y * 2.1 + uTime * 0.72) * cos(position.z * 2.2 - uTime * 0.56);
-                transformed += normal * (ribbonWave * uAmp);
-                `
-              );
-            }}
-          />
-        </mesh>
-
-        {/* 2. Secondary Counter-Flowing Obsidian Titanium Ribbon */}
-        <mesh
-          ref={obsidianRibbonRef}
-          geometry={assets.obsidianGeo}
-          castShadow={!isSoftwareGl && !isLowPower}
-          receiveShadow={!isSoftwareGl && !isLowPower}
-        >
-          <meshPhysicalMaterial
-            color="#212622"
-            metalness={0.93}
-            roughness={0.25}
-            roughnessMap={assets.brushedRoughnessTex}
-            anisotropy={0.92}
-            clearcoat={0.55}
-            clearcoatRoughness={0.14}
-            envMapIntensity={1.38}
-          />
-        </mesh>
-
-        {/* 3. Tertiary Satin Silver Equilibrium Ribbon */}
-        <mesh
-          ref={silverRibbonRef}
-          geometry={assets.silverGeo}
-          castShadow={!isSoftwareGl && !isLowPower}
-          receiveShadow={!isSoftwareGl && !isLowPower}
-        >
-          <meshPhysicalMaterial
-            color="#AEB4AA"
-            metalness={0.95}
-            roughness={0.16}
-            roughnessMap={assets.brushedRoughnessTex}
-            anisotropy={0.82}
-            clearcoat={0.8}
-            clearcoatRoughness={0.09}
-            envMapIntensity={1.45}
-          />
-        </mesh>
-
-        {/* 4. Quaternary Asymmetric Sculpted Fin-Bevel Chrome Arc */}
-        <mesh
-          ref={finArcRef}
-          geometry={assets.finGeo}
-          castShadow={!isSoftwareGl && !isLowPower}
-        >
-          <meshPhysicalMaterial
-            color="#DEDFD7"
-            metalness={0.97}
-            roughness={0.1}
-            anisotropy={0.85}
-            clearcoat={0.95}
-            clearcoatRoughness={0.05}
-            envMapIntensity={1.6}
-          />
-        </mesh>
-
-        {/* 5. Controlled Lime Equilibrium Flow Filament */}
-        <mesh ref={filamentRef} geometry={assets.filamentGeo}>
-          <meshStandardMaterial
-            ref={filamentMatRef}
-            color="#B7E36B"
-            metalness={0.82}
-            roughness={0.2}
-            emissive="#B7E36B"
-            emissiveIntensity={0.18}
-            envMapIntensity={1.25}
-          />
-        </mesh>
-
-        {/* 6. Open Architectural Meridian Cradle */}
-        <mesh ref={cradleRef} geometry={assets.cradleGeo}>
-          <meshPhysicalMaterial
-            color="#49504A"
-            metalness={0.91}
-            roughness={0.27}
-            anisotropy={0.8}
-            envMapIntensity={1.22}
-          />
-        </mesh>
-      </group>
-
-      {/* Restrained Depth-Layered Bokeh Micro-Motes */}
-      {!prefersReduced && <points geometry={assets.motes.geometry} material={assets.motes.material} />}
-
-      {/* Studio Grounding & Soft Contact Shadows */}
-      {!isSoftwareGl && !isLowPower ? (
-        <>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.78, 0]} receiveShadow>
-            <circleGeometry args={[3.2, 48]} />
-            <shadowMaterial transparent opacity={0.28} />
-          </mesh>
-          <ContactShadows
-            position={[0, -1.79, 0]}
-            opacity={0.45}
-            scale={6.4}
-            blur={2.5}
-            far={3.6}
-            resolution={256}
-            frames={1}
-            color="#050605"
-          />
-        </>
-      ) : (
-        assets.groundingTex && (
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.78, 0]}>
-            <planeGeometry args={[3.8, 3.8]} />
-            <meshBasicMaterial
-              map={assets.groundingTex}
-              transparent
-              opacity={0.75}
-              depthWrite={false}
-            />
-          </mesh>
-        )
-      )}
-    </>
-  );
-}
 
 export function SculptureSvgFallback({
   isOverBudget = false,
@@ -1007,48 +688,79 @@ export function SculptureSvgFallback({
   );
 }
 
-export function FinoraKineticSculpture({
+export const FinoraKineticSculpture = memo(function FinoraKineticSculpture({
   balanceRatio = 0.5,
   isOverBudget = false,
   variant = 'hero',
   className,
   interactive = true,
+  active = true,
 }: FinoraKineticSculptureProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const mountRef = useRef<HTMLDivElement | null>(null);
   const pointerRef = useRef({ x: 0, y: 0, hovered: false });
+  const rectRef = useRef<DOMRect | null>(null);
 
-  const runtimeTier = useMemo(() => probeRuntimeTier(), []);
-  const [prefersReduced, setPrefersReduced] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      : false
-  );
+  const runtimeProfile = useMemo(() => getDevicePerformanceProfile(), []);
+  const prefersReduced = usePrefersReducedMotion();
   const [isVisible, setIsVisible] = useState(true);
-  const [isTabActive, setIsTabActive] = useState(true);
-  const [contextLost, setContextLost] = useState(!runtimeTier.webglSupported);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [isTabActive, setIsTabActive] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
+  const [contextLost, setContextLost] = useState(!runtimeProfile.webglSupported);
+
+  const stateRef = useRef({
+    balanceRatio,
+    isOverBudget,
+    interactive,
+    active,
+    isVisible: true,
+    isTabActive: typeof document === 'undefined' ? true : document.visibilityState === 'visible',
+    prefersReduced,
+  });
+  stateRef.current.balanceRatio = balanceRatio;
+  stateRef.current.isOverBudget = isOverBudget;
+  stateRef.current.interactive = interactive;
+  stateRef.current.active = active;
+  stateRef.current.isVisible = isVisible;
+  stateRef.current.isTabActive = isTabActive;
+  stateRef.current.prefersReduced = prefersReduced;
+
+  const resumeRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const onChange = () => setPrefersReduced(mq.matches);
-    mq.addEventListener('change', onChange);
-
-    const onVisibility = () => setIsTabActive(document.visibilityState === 'visible');
+    const onVisibility = () => {
+      const vis = document.visibilityState === 'visible';
+      setIsTabActive(vis);
+      stateRef.current.isTabActive = vis;
+      if (vis) resumeRenderRef.current?.();
+    };
+    const onInvalidateRect = () => {
+      rectRef.current = null;
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('resize', onInvalidateRect, { passive: true });
+    window.addEventListener('scroll', onInvalidateRect, { passive: true });
 
     return () => {
-      mq.removeEventListener('change', onChange);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('resize', onInvalidateRect);
+      window.removeEventListener('scroll', onInvalidateRect);
     };
   }, []);
 
-  // Pause rendering when sculpture container scrolls outside viewport
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
-        if (entry) setIsVisible(entry.isIntersecting);
+        if (entry) {
+          setIsVisible(entry.isIntersecting);
+          stateRef.current.isVisible = entry.isIntersecting;
+          if (entry.isIntersecting) resumeRenderRef.current?.();
+        }
       },
       { threshold: 0.05 }
     );
@@ -1056,9 +768,565 @@ export function FinoraKineticSculpture({
     return () => observer.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (active && isVisible && isTabActive) {
+      resumeRenderRef.current?.();
+    }
+  }, [active, isVisible, isTabActive]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container || contextLost || !runtimeProfile.webglSupported) return;
+
+    const preset = VARIANT_PRESETS[variant];
+    const tier = runtimeProfile.tier;
+    const isHighTier = tier === 'high';
+    const isLowTier = tier === 'low';
+    const isSoftwareGl = runtimeProfile.isSoftwareGl;
+
+    let disposed = false;
+    let rafId = 0;
+    let syncTimerId = 0;
+    let renderer: THREE.WebGLRenderer | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+
+    const disposables: Array<{ dispose: () => void }> = [];
+
+    try {
+      const width = Math.max(container.clientWidth || 320, 120);
+      const height = Math.max(container.clientHeight || 260, 120);
+
+      renderer = new THREE.WebGLRenderer({
+        antialias: isHighTier && !isSoftwareGl,
+        alpha: true,
+        stencil: false,
+        powerPreference: isHighTier ? 'high-performance' : 'default',
+      });
+      // Disable synchronous shader/program info-log GPU IPC roundtrips on first draw
+      renderer.debug.checkShaderErrors = false;
+
+      const maxDpr = isSoftwareGl || isLowTier ? 1 : isHighTier ? 1.5 : 1.2;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+      renderer.setSize(width, height);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.shadowMap.enabled = isHighTier && !isSoftwareGl;
+      renderer.domElement.style.display = 'block';
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+
+      const onLost = (ev: Event) => {
+        ev.preventDefault();
+        if (!disposed) setContextLost(true);
+      };
+      const onRestored = () => {
+        if (!disposed) setContextLost(false);
+      };
+      renderer.domElement.addEventListener('webglcontextlost', onLost);
+      renderer.domElement.addEventListener('webglcontextrestored', onRestored);
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      if (isHighTier) {
+        scene.fog = new THREE.FogExp2(0x101211, 0.028);
+      }
+
+      const camera = new THREE.PerspectiveCamera(preset.fov, width / Math.max(height, 1), 0.1, 50);
+      camera.position.set(preset.camPos[0], preset.camPos[1], preset.camPos[2]);
+      camera.lookAt(_targetLook);
+
+      const geos = buildSculptureGeometries(tier);
+      disposables.push(
+        geos.chromeGeo,
+        geos.obsidianGeo,
+        geos.silverGeo,
+        geos.finGeo,
+        geos.filamentGeo,
+        geos.cradleGeo
+      );
+
+      const chromeUniforms = {
+        uTime: { value: 0 },
+        uAmp: { value: stateRef.current.prefersReduced || isLowTier ? 0 : 0.017 },
+      };
+
+      const brushedRoughnessTex = isHighTier ? createBrushedRoughnessTexture() : null;
+      const chromeMatcapTex = !isHighTier ? createStudioChromeMatcapTexture() : null;
+      const groundingTex = !isHighTier || isSoftwareGl ? createGroundingDiscTexture() : null;
+      const envTex = isHighTier
+        ? createSculptureEnvironmentTexture(stateRef.current.isOverBudget ? '#E07A5F' : '#B7E36B')
+        : null;
+      const motes = isHighTier ? createAmbientMotes(32) : null;
+
+      if (brushedRoughnessTex) disposables.push(brushedRoughnessTex);
+      if (chromeMatcapTex) disposables.push(chromeMatcapTex);
+      if (groundingTex) disposables.push(groundingTex);
+      if (envTex) {
+        scene.environment = envTex;
+        disposables.push(envTex);
+      }
+      if (motes) disposables.push(motes.geometry, motes.material);
+
+      let rimLight: THREE.SpotLight | null = null;
+      let sweepLight: THREE.PointLight | null = null;
+
+      if (isHighTier) {
+        const hemi = new THREE.HemisphereLight('#F1F0E8', '#101211', 0.44);
+        scene.add(hemi);
+
+        const dirKey = new THREE.DirectionalLight('#F5F4EE', 1.82);
+        dirKey.position.set(4.6, 5.8, 4.2);
+        if (!isSoftwareGl) {
+          dirKey.castShadow = true;
+          dirKey.shadow.mapSize.set(1024, 1024);
+          dirKey.shadow.camera.near = 1;
+          dirKey.shadow.camera.far = 18;
+          dirKey.shadow.camera.left = -3;
+          dirKey.shadow.camera.right = 3;
+          dirKey.shadow.camera.top = 3;
+          dirKey.shadow.camera.bottom = -3;
+          dirKey.shadow.bias = -0.0004;
+          dirKey.shadow.normalBias = 0.02;
+        }
+        scene.add(dirKey);
+
+        const dirFill = new THREE.DirectionalLight('#929890', 0.72);
+        dirFill.position.set(-4.5, 1.4, 3.0);
+        scene.add(dirFill);
+
+        sweepLight = new THREE.PointLight('#F7F6F0', 2.4, 14, 2);
+        sweepLight.position.set(3.4, 1.4, 2.2);
+        scene.add(sweepLight);
+
+        rimLight = new THREE.SpotLight('#B7E36B', 5.4, 15, 0.68, 0.85, 2);
+        rimLight.position.set(-3.2, -1.5, -3.6);
+        scene.add(rimLight);
+      }
+
+      const chromeMat =
+        isHighTier && brushedRoughnessTex
+          ? (() => {
+              const mat = new THREE.MeshPhysicalMaterial({
+                color: '#EFEFE9',
+                metalness: 0.99,
+                roughness: 0.065,
+                roughnessMap: brushedRoughnessTex,
+                anisotropy: 0.88,
+                anisotropyRotation: 0.35,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.035,
+                envMapIntensity: 1.75,
+              });
+              mat.customProgramCacheKey = () => 'finora-chrome-ribbon-wave';
+              mat.onBeforeCompile = (shader) => {
+                shader.uniforms.uTime = chromeUniforms.uTime;
+                shader.uniforms.uAmp = chromeUniforms.uAmp;
+                shader.vertexShader = `uniform float uTime;\nuniform float uAmp;\n` + shader.vertexShader;
+                shader.vertexShader = shader.vertexShader.replace(
+                  '#include <begin_vertex>',
+                  `#include <begin_vertex>\nfloat ribbonWave = sin(position.x * 2.4 + position.y * 2.1 + uTime * 0.72) * cos(position.z * 2.2 - uTime * 0.56);\ntransformed += normal * (ribbonWave * uAmp);`
+                );
+              };
+              return mat;
+            })()
+          : new THREE.MeshMatcapMaterial({ color: '#F2F2EC', matcap: chromeMatcapTex });
+
+      const obsidianMat =
+        isHighTier && brushedRoughnessTex
+          ? new THREE.MeshPhysicalMaterial({
+              color: '#212622',
+              metalness: 0.93,
+              roughness: 0.25,
+              roughnessMap: brushedRoughnessTex,
+              anisotropy: 0.92,
+              clearcoat: 0.55,
+              clearcoatRoughness: 0.14,
+              envMapIntensity: 1.38,
+            })
+          : new THREE.MeshMatcapMaterial({ color: '#3B423D', matcap: chromeMatcapTex });
+
+      const silverMat =
+        isHighTier && brushedRoughnessTex
+          ? new THREE.MeshPhysicalMaterial({
+              color: '#AEB4AA',
+              metalness: 0.95,
+              roughness: 0.16,
+              roughnessMap: brushedRoughnessTex,
+              anisotropy: 0.82,
+              clearcoat: 0.8,
+              clearcoatRoughness: 0.09,
+              envMapIntensity: 1.45,
+            })
+          : new THREE.MeshMatcapMaterial({ color: '#B7BDB4', matcap: chromeMatcapTex });
+
+      const finMat = isHighTier
+        ? new THREE.MeshPhysicalMaterial({
+            color: '#DEDFD7',
+            metalness: 0.97,
+            roughness: 0.1,
+            anisotropy: 0.85,
+            clearcoat: 0.95,
+            clearcoatRoughness: 0.05,
+            envMapIntensity: 1.6,
+          })
+        : new THREE.MeshMatcapMaterial({ color: '#E1E2DA', matcap: chromeMatcapTex });
+
+      const filamentStdMat = isHighTier
+        ? new THREE.MeshStandardMaterial({
+            color: '#B7E36B',
+            metalness: 0.82,
+            roughness: 0.2,
+            emissive: '#B7E36B',
+            emissiveIntensity: 0.18,
+            envMapIntensity: 1.25,
+          })
+        : null;
+      const filamentMatcapMat = !isHighTier
+        ? new THREE.MeshMatcapMaterial({ color: '#B7E36B', matcap: chromeMatcapTex })
+        : null;
+      const filamentMat = (filamentStdMat || filamentMatcapMat)!;
+
+      const cradleMat = isHighTier
+        ? new THREE.MeshStandardMaterial({
+            color: '#49504A',
+            metalness: 0.91,
+            roughness: 0.26,
+            envMapIntensity: 1.35,
+          })
+        : new THREE.MeshMatcapMaterial({ color: '#586059', matcap: chromeMatcapTex });
+
+      disposables.push(chromeMat, obsidianMat, silverMat, finMat, filamentMat, cradleMat);
+
+      const rootGroup = new THREE.Group();
+      scene.add(rootGroup);
+
+      const chromeMesh = new THREE.Mesh(geos.chromeGeo, chromeMat);
+      chromeMesh.castShadow = isHighTier && !isSoftwareGl;
+      chromeMesh.receiveShadow = isHighTier && !isSoftwareGl;
+      rootGroup.add(chromeMesh);
+
+      const obsidianMesh = new THREE.Mesh(geos.obsidianGeo, obsidianMat);
+      obsidianMesh.castShadow = isHighTier && !isSoftwareGl;
+      obsidianMesh.receiveShadow = isHighTier && !isSoftwareGl;
+      rootGroup.add(obsidianMesh);
+
+      const silverMesh = new THREE.Mesh(geos.silverGeo, silverMat);
+      silverMesh.castShadow = isHighTier && !isSoftwareGl;
+      silverMesh.receiveShadow = isHighTier && !isSoftwareGl;
+      rootGroup.add(silverMesh);
+
+      const finMesh = new THREE.Mesh(geos.finGeo, finMat);
+      finMesh.castShadow = isHighTier && !isSoftwareGl;
+      rootGroup.add(finMesh);
+
+      const filamentMesh = new THREE.Mesh(geos.filamentGeo, filamentMat);
+      rootGroup.add(filamentMesh);
+
+      const cradleMesh = new THREE.Mesh(geos.cradleGeo, cradleMat);
+      rootGroup.add(cradleMesh);
+
+      if (!stateRef.current.prefersReduced && motes) {
+        const motePoints = new THREE.Points(motes.geometry, motes.material);
+        scene.add(motePoints);
+      }
+
+      if (isHighTier && !isSoftwareGl) {
+        const shadowGeo = new THREE.CircleGeometry(3.2, 40);
+        const shadowMat = new THREE.ShadowMaterial({ transparent: true, opacity: 0.28 });
+        const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+        shadowMesh.rotation.x = -Math.PI / 2;
+        shadowMesh.position.y = -1.78;
+        shadowMesh.receiveShadow = true;
+        scene.add(shadowMesh);
+        disposables.push(shadowGeo, shadowMat);
+      } else if (groundingTex) {
+        const discGeo = new THREE.PlaneGeometry(3.8, 3.8);
+        const discMat = new THREE.MeshBasicMaterial({
+          map: groundingTex,
+          transparent: true,
+          opacity: 0.75,
+          depthWrite: false,
+        });
+        const discMesh = new THREE.Mesh(discGeo, discMat);
+        discMesh.rotation.x = -Math.PI / 2;
+        discMesh.position.y = -1.78;
+        scene.add(discMesh);
+        disposables.push(discGeo, discMat);
+      }
+
+      const updateSize = () => {
+        if (disposed || !renderer || !container) return;
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        if (w <= 0 || h <= 0) return;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      };
+
+      if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(updateSize);
+        resizeObserver.observe(container);
+      }
+
+      let simTime = 0;
+      let lastNow = performance.now();
+      let lastRenderedNow = 0;
+      let readySignaled = false;
+      const minFrameGapMs = isHighTier ? 14.5 : 32;
+
+      const stepScene = (dt: number) => {
+        const st = stateRef.current;
+        const freezeMotion = st.prefersReduced || isLowTier;
+        const t = freezeMotion ? 0 : (simTime += dt * preset.speedMult);
+
+        chromeUniforms.uTime.value = t;
+        _targetAccent.setHex(st.isOverBudget ? 0xe07a5f : 0xb7e36b);
+
+        if (motes) {
+          motes.material.uniforms.uTime.value = t;
+          motes.material.uniforms.uAccent.value.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
+        }
+
+        if (filamentStdMat) {
+          filamentStdMat.color.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
+          filamentStdMat.emissive.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
+          filamentStdMat.emissiveIntensity = freezeMotion ? 0.18 : 0.16 + 0.08 * Math.sin(t * 1.45);
+        }
+        if (filamentMatcapMat) {
+          filamentMatcapMat.color.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
+        }
+        if (rimLight) {
+          rimLight.color.lerp(_targetAccent, 1 - Math.exp(-3.2 * dt));
+        }
+        if (sweepLight && !freezeMotion && isHighTier) {
+          sweepLight.position.set(
+            Math.cos(t * 0.42) * 3.6,
+            1.4 + Math.sin(t * 0.35) * 0.9,
+            Math.sin(t * 0.42) * 3.6
+          );
+          sweepLight.intensity = 2.4 + Math.sin(t * 0.85) * 0.45;
+        }
+
+        const pointer = st.interactive ? pointerRef.current : { x: 0, y: 0, hovered: false };
+        const hoverScale = (pointer.hovered ? 1.032 : 1.0) * preset.scaleMult;
+        const baseYaw = (freezeMotion ? 0.35 : t * 0.095) + preset.baseYaw;
+        const targetYaw = baseYaw + pointer.x * 0.34;
+        const targetPitch =
+          preset.basePitch +
+          (freezeMotion ? 0 : Math.sin(t * 0.26) * 0.075) -
+          pointer.y * 0.22;
+        const targetRoll = (st.balanceRatio - 0.5) * 0.14;
+
+        rootGroup.rotation.y = THREE.MathUtils.damp(rootGroup.rotation.y, targetYaw, 3.4, dt);
+        rootGroup.rotation.x = THREE.MathUtils.damp(rootGroup.rotation.x, targetPitch, 3.4, dt);
+        rootGroup.rotation.z = THREE.MathUtils.damp(rootGroup.rotation.z, targetRoll, 2.8, dt);
+
+        const floatY = freezeMotion ? 0 : Math.sin(t * 0.65) * 0.048;
+        rootGroup.position.y = THREE.MathUtils.damp(rootGroup.position.y, floatY, 4.0, dt);
+
+        const s = THREE.MathUtils.damp(rootGroup.scale.x, hoverScale, 4.4, dt);
+        rootGroup.scale.setScalar(s);
+
+        if (!freezeMotion) {
+          chromeMesh.rotation.y = t * 0.048;
+          chromeMesh.rotation.z = Math.sin(t * 0.32) * 0.045;
+          obsidianMesh.rotation.y = -t * 0.062;
+          obsidianMesh.rotation.x = Math.cos(t * 0.28) * 0.055;
+          silverMesh.rotation.y = t * 0.076;
+          silverMesh.rotation.z = Math.cos(t * 0.36) * 0.06;
+          finMesh.rotation.y = -t * 0.052 + 0.55;
+          finMesh.rotation.z = Math.sin(t * 0.4) * 0.08;
+          filamentMesh.rotation.y = -t * 0.088;
+          filamentMesh.rotation.x = Math.sin(t * 0.42) * 0.07;
+          cradleMesh.rotation.y = Math.sin(t * 0.22) * 0.2 + 0.4;
+        }
+
+        const breathZ = freezeMotion ? 0 : Math.sin(t * 0.38) * 0.14;
+        const targetCamX = preset.camPos[0] + pointer.x * 0.36;
+        const targetCamY = preset.camPos[1] + pointer.y * 0.2;
+        const targetCamZ = preset.camPos[2] + breathZ;
+
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, 3.0, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 3.0, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 2.6, dt);
+        camera.lookAt(_targetLook);
+      };
+
+      let slowRenderStreak = 0;
+      let slowRenderThrottled = false;
+
+      const renderOnce = (dt: number) => {
+        if (disposed || !renderer) return;
+        stepScene(dt);
+        const t0 = performance.now();
+        renderer.render(scene, camera);
+        const renderMs = performance.now() - t0;
+        if (readySignaled && !isHighTier && renderMs > 28) {
+          slowRenderStreak += 1;
+          if (slowRenderStreak >= 2) {
+            slowRenderThrottled = true;
+          }
+        } else {
+          slowRenderStreak = 0;
+        }
+        if (!readySignaled) {
+          readySignaled = true;
+          setCanvasReady(true);
+        }
+      };
+
+      const shouldKeepLooping = () => {
+        const st = stateRef.current;
+        return (
+          st.active &&
+          st.isVisible &&
+          st.isTabActive &&
+          !st.prefersReduced &&
+          !isLowTier &&
+          !isSoftwareGl &&
+          !slowRenderThrottled
+        );
+      };
+
+      const scheduleNextLoopFrame = (frameStartedAt: number) => {
+        if (disposed || !shouldKeepLooping() || !renderer) return;
+        const rawGl = renderer.getContext() as WebGL2RenderingContext;
+        if (!isHighTier && typeof rawGl.fenceSync === 'function') {
+          const sync = rawGl.fenceSync(rawGl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          rawGl.flush();
+          if (sync) {
+            const poll = () => {
+              if (disposed) {
+                rawGl.deleteSync(sync);
+                return;
+              }
+              const status = rawGl.getSyncParameter(sync, rawGl.SYNC_STATUS);
+              if (status === rawGl.UNSIGNALED) {
+                syncTimerId = window.setTimeout(poll, 6);
+              } else {
+                rawGl.deleteSync(sync);
+                const gpuRoundtripMs = performance.now() - frameStartedAt;
+                if (readySignaled && gpuRoundtripMs > 55) {
+                  slowRenderStreak += 1;
+                  if (slowRenderStreak >= 2) {
+                    slowRenderThrottled = true;
+                    return;
+                  }
+                }
+                if (!disposed && shouldKeepLooping()) {
+                  rafId = requestAnimationFrame(loop);
+                }
+              }
+            };
+            syncTimerId = window.setTimeout(poll, 4);
+            return;
+          }
+        }
+        rafId = requestAnimationFrame(loop);
+      };
+
+      const loop = (now: number) => {
+        if (disposed) return;
+        rafId = 0;
+
+        if (!shouldKeepLooping()) {
+          return;
+        }
+
+        if (lastRenderedNow === 0 || now - lastRenderedNow >= minFrameGapMs) {
+          const dt = Math.min((now - lastNow) / 1000, 0.05);
+          lastNow = now;
+          lastRenderedNow = now;
+          const startedAt = performance.now();
+          renderOnce(Math.max(dt, 0.016));
+          scheduleNextLoopFrame(startedAt);
+          return;
+        }
+
+        if (!disposed && shouldKeepLooping()) {
+          rafId = requestAnimationFrame(loop);
+        }
+      };
+
+      const startLoopOrRenderSingle = () => {
+        if (disposed) return;
+        const st = stateRef.current;
+        if (!st.active || !st.isVisible || !st.isTabActive) return;
+
+        if (shouldKeepLooping()) {
+          if (rafId === 0) {
+            lastNow = performance.now();
+            rafId = requestAnimationFrame(loop);
+          }
+        } else {
+          // Low-tier / reduced-motion / software GL: render 1 crisp static frame without flooding the GPU queue
+          renderOnce(0.016);
+        }
+      };
+
+      resumeRenderRef.current = startLoopOrRenderSingle;
+
+      const kickStart = () => {
+        if (disposed || !renderer) return;
+        if (isHighTier && typeof renderer.compileAsync === 'function' && !isSoftwareGl) {
+          renderer
+            .compileAsync(scene, camera)
+            .then(() => {
+              if (!disposed) startLoopOrRenderSingle();
+            })
+            .catch(() => {
+              if (!disposed) startLoopOrRenderSingle();
+            });
+        } else {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            startLoopOrRenderSingle();
+          });
+        }
+      };
+
+      kickStart();
+
+      return () => {
+        disposed = true;
+        resumeRenderRef.current = null;
+        cancelAnimationFrame(rafId);
+        clearTimeout(syncTimerId);
+        resizeObserver?.disconnect();
+
+        for (const item of disposables) {
+          item.dispose();
+        }
+        scene.environment = null;
+        scene.clear();
+
+        if (renderer) {
+          renderer.domElement.removeEventListener('webglcontextlost', onLost);
+          renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+          renderer.renderLists?.dispose?.();
+          renderer.dispose();
+          if (renderer.domElement.parentNode === container) {
+            container.removeChild(renderer.domElement);
+          }
+        }
+      };
+    } catch {
+      setContextLost(true);
+      return;
+    }
+  }, [variant, contextLost, runtimeProfile]);
+
+  const handlePointerEnter = (e: PointerEvent<HTMLDivElement>) => {
+    if (!interactive) return;
+    rectRef.current = e.currentTarget.getBoundingClientRect();
+  };
+
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!interactive) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = rectRef.current || e.currentTarget.getBoundingClientRect();
+    rectRef.current = rect;
     if (rect.width <= 0 || rect.height <= 0) return;
     const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
@@ -1083,16 +1351,14 @@ export function FinoraKineticSculpture({
           ? 'h-[175px]'
           : 'h-[160px]');
 
-  if (contextLost || !runtimeTier.webglSupported) {
+  if (contextLost || !runtimeProfile.webglSupported) {
     return <SculptureSvgFallback isOverBudget={isOverBudget} className={sizeClass} />;
   }
-
-  const preset = VARIANT_PRESETS[variant];
-  const isActive = isVisible && isTabActive;
 
   return (
     <div
       ref={wrapperRef}
+      onPointerEnter={handlePointerEnter}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       className={`relative w-full ${sizeClass} select-none ${
@@ -1100,6 +1366,16 @@ export function FinoraKineticSculpture({
       }`}
       aria-label="Interactive 3D FINORA Kinetic Chrome Ribbon Sculpture"
     >
+      {/* Keep crisp SVG emblem visible while WebGL shaders prepare asynchronously */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+          canvasReady ? 'opacity-0' : 'opacity-85'
+        }`}
+      >
+        <SculptureSvgFallback isOverBudget={isOverBudget} className="h-full" />
+      </div>
+
       {/* Soft optical vignette & subtle ambient glow behind sculpture */}
       <div
         aria-hidden="true"
@@ -1111,47 +1387,14 @@ export function FinoraKineticSculpture({
         }}
       />
 
-      <Canvas
-        dpr={runtimeTier.isSoftwareGl ? 1 : runtimeTier.isLowPower ? [1, 1.25] : [1, 1.75]}
-        shadows={!runtimeTier.isSoftwareGl && !runtimeTier.isLowPower}
-        frameloop={isActive && !prefersReduced ? 'always' : 'demand'}
-        camera={{ position: preset.camPos, fov: preset.fov, near: 0.1, far: 50 }}
-        gl={{
-          antialias: !runtimeTier.isSoftwareGl,
-          alpha: true,
-          powerPreference: 'high-performance',
-          toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.12,
-        }}
-        onCreated={({ gl, scene }) => {
-          gl.outputColorSpace = THREE.SRGBColorSpace;
-          scene.fog = new THREE.FogExp2(0x101211, 0.028);
-
-          const canvas = gl.domElement;
-          const onLost = (ev: Event) => {
-            ev.preventDefault();
-            setContextLost(true);
-          };
-          const onRestored = () => {
-            setContextLost(false);
-          };
-          canvas.addEventListener('webglcontextlost', onLost);
-          canvas.addEventListener('webglcontextrestored', onRestored);
-        }}
-      >
-        <SculptureScene
-          balanceRatio={balanceRatio}
-          isOverBudget={isOverBudget}
-          variant={variant}
-          interactive={interactive}
-          isSoftwareGl={runtimeTier.isSoftwareGl}
-          isLowPower={runtimeTier.isLowPower}
-          prefersReduced={prefersReduced}
-          pointerRef={pointerRef}
-        />
-      </Canvas>
+      <div
+        ref={mountRef}
+        className={`w-full h-full transition-opacity duration-300 ${
+          canvasReady ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
     </div>
   );
-}
+});
 
 export default FinoraKineticSculpture;

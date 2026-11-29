@@ -240,6 +240,12 @@ async function ensureD1Initialized(db: D1Database): Promise<void> {
             value TEXT NOT NULL
           )`
         ),
+        db.prepare(
+          `CREATE INDEX IF NOT EXISTS idx_transactions_date_id ON transactions(date DESC, id DESC)`
+        ),
+        db.prepare(
+          `CREATE INDEX IF NOT EXISTS idx_transactions_type_category ON transactions(tx_type, category)`
+        ),
       ]);
 
       const initRow = await db
@@ -752,11 +758,20 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     let transactions: TransactionRow[];
     let summary;
     if (db) {
-      const txRes = await db
-        .prepare('SELECT id, tx_type, amount, category, description, date, created_at FROM transactions')
-        .all<TransactionRow>();
+      const [txRes, budgetRow] = await Promise.all([
+        db
+          .prepare('SELECT id, tx_type, amount, category, description, date, created_at FROM transactions')
+          .all<TransactionRow>(),
+        db
+          .prepare('SELECT monthly_budget, updated_at FROM budget WHERE id = 1')
+          .first<{ monthly_budget: number; updated_at: string }>(),
+      ]);
       transactions = txRes.results || [];
-      summary = await getD1Summary(db);
+      summary = buildSummaryFromRows(
+        transactions,
+        budgetRow ? Number(budgetRow.monthly_budget) : 0,
+        budgetRow?.updated_at || ''
+      );
     } else {
       transactions = memoryStore.transactions;
       summary = buildSummaryFromRows(

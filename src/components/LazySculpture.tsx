@@ -57,13 +57,18 @@ export function LazySculptureFallback({
   );
 }
 
+export interface LazySculptureProps extends FinoraKineticSculptureProps {
+  active?: boolean;
+}
+
 export function LazySculpture({
   balanceRatio = 0.5,
   isOverBudget = false,
   variant = 'hero',
   className,
   interactive = true,
-}: FinoraKineticSculptureProps) {
+  active = true,
+}: LazySculptureProps) {
   const fallbackNode = (
     <LazySculptureFallback
       variant={variant}
@@ -71,6 +76,10 @@ export function LazySculpture({
       className={className}
     />
   );
+
+  if (!active) {
+    return fallbackNode;
+  }
 
   return (
     <ErrorBoundary fallback={fallbackNode}>
@@ -81,6 +90,7 @@ export function LazySculpture({
           variant={variant}
           className={className}
           interactive={interactive}
+          active={active}
         />
       </Suspense>
     </ErrorBoundary>

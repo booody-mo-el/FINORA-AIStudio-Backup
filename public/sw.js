@@ -1,4 +1,4 @@
-const CACHE_NAME = 'finora-shell-v2';
+const CACHE_NAME = 'finora-shell-v3';
 const APP_SHELL = ['/', '/manifest.webmanifest', '/finora-symbol.svg', '/finora-app-icon.svg'];
 
 self.addEventListener('install', (event) => {

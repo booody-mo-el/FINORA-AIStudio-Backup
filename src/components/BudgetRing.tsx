@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { motion } from 'motion/react';
 
 interface BudgetRingProps {
@@ -7,7 +8,7 @@ interface BudgetRingProps {
   size?: number;
 }
 
-export function BudgetRing({
+export const BudgetRing = memo(function BudgetRing({
   percent,
   isOverBudget,
   isNearLimit = false,
@@ -26,20 +27,22 @@ export function BudgetRing({
       : '#B7E36B';
 
   const center = size / 2;
-  const tickCount = 24;
-  const ticks = Array.from({ length: tickCount }, (_, i) => {
-    const angle = (i / tickCount) * Math.PI * 2;
-    const isMajor = i % 6 === 0;
-    const outerR = radius - strokeWidth / 2 - 4;
-    const innerR = outerR - (isMajor ? 5 : 2.5);
-    return {
-      x1: center + Math.cos(angle) * innerR,
-      y1: center + Math.sin(angle) * innerR,
-      x2: center + Math.cos(angle) * outerR,
-      y2: center + Math.sin(angle) * outerR,
-      isMajor,
-    };
-  });
+  const ticks = useMemo(() => {
+    const tickCount = 24;
+    return Array.from({ length: tickCount }, (_, i) => {
+      const angle = (i / tickCount) * Math.PI * 2;
+      const isMajor = i % 6 === 0;
+      const outerR = radius - strokeWidth / 2 - 4;
+      const innerR = outerR - (isMajor ? 5 : 2.5);
+      return {
+        x1: center + Math.cos(angle) * innerR,
+        y1: center + Math.sin(angle) * innerR,
+        x2: center + Math.cos(angle) * outerR,
+        y2: center + Math.sin(angle) * outerR,
+        isMajor,
+      };
+    });
+  }, [center, radius]);
 
   return (
     <div
@@ -103,4 +106,4 @@ export function BudgetRing({
       </div>
     </div>
   );
-}
+});

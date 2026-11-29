@@ -3,12 +3,12 @@ import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2, RotateCcw, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 import { MagneticButton } from '../components/MagneticButton';
-import type { AppSettings } from '../types/finance';
+import type { AppSettings, FinancialSummary } from '../types/finance';
 
 interface SettingsPageProps {
   settings: AppSettings;
   onSettingsUpdated: (next: AppSettings) => void;
-  onDataChanged: () => Promise<void>;
+  onSummaryUpdated: (summary: FinancialSummary) => void;
 }
 
 const CURRENCY_OPTIONS = [
@@ -22,7 +22,7 @@ const CURRENCY_OPTIONS = [
 export function SettingsPage({
   settings,
   onSettingsUpdated,
-  onDataChanged,
+  onSummaryUpdated,
 }: SettingsPageProps) {
   const [userName, setUserName] = useState(settings.user_name);
   const [currency, setCurrency] = useState(settings.currency);
@@ -62,8 +62,10 @@ export function SettingsPage({
     setError(null);
     setNotice(null);
     try {
-      await api.resetData(mode);
-      await onDataChanged();
+      const res = await api.resetData(mode);
+      if (res?.summary) {
+        onSummaryUpdated(res.summary);
+      }
       setConfirmClear(false);
       setNotice(
         mode === 'clear'
@@ -292,3 +294,5 @@ export function SettingsPage({
     </div>
   );
 }
+
+export default SettingsPage;
